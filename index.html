@@ -20,11 +20,11 @@
 
   /* ---------- الترويسة ---------- */
   header{background:var(--card);border-bottom:1px solid var(--line);padding:16px 24px;flex:0 0 auto}
-  .brand{display:flex;flex-direction:row;direction:ltr;align-items:center;justify-content:flex-start;gap:14px;max-width:960px;margin:0 auto;flex-wrap:nowrap}
+  .brand{display:flex;align-items:center;gap:16px;max-width:960px;margin:0 auto;flex-wrap:wrap}
   .brand img{display:block;flex:0 0 auto}
-  .brand img.logo-main{height:40px;width:auto;flex:0 0 auto}
-  .brand img.logo-uni{height:40px;width:auto;flex:0 0 auto}
-  .suite{font-size:13px;font-weight:700;line-height:1.4;color:var(--accent);letter-spacing:.3px;direction:ltr;text-align:left;min-width:0}
+  .brand img.logo-main{height:56px;width:auto}
+  .brand img.logo-uni{height:36px;width:auto}
+  .titles{min-width:0;flex:1 1 320px}
   .suite{font-size:13px;font-weight:700;line-height:1.4;color:var(--accent);
          letter-spacing:.3px;direction:ltr;text-align:right}
   .ver .seg{white-space:nowrap}
@@ -63,17 +63,23 @@
   @media (max-width:480px){
     header{padding:16px}
     main{padding:24px 16px 0}
-    .brand{display:flex;flex-direction:row;direction:ltr;align-items:center;justify-content:flex-start;gap:14px;max-width:960px;margin:0 auto;flex-wrap:nowrap}
-    .brand img.logo-main{height:40px;width:auto;flex:0 0 auto}
-    .brand img.logo-uni{height:40px;width:auto;flex:0 0 auto}
+    .brand{gap:12px}
+    .brand img.logo-main{height:44px}
+    .brand img.logo-uni{height:28px}
     .titles h1{font-size:17px}
     .foot{padding:16px 16px 24px}
   }
   .lat{direction:ltr;unicode-bidi:isolate}
   .ver{white-space:nowrap}
   @media (max-width:620px){.ver{font-size:10px;letter-spacing:-.1px}}
-.tag{max-width:960px;margin:12px auto 0;padding:0 24px;text-align:center;font-size:19px;font-weight:600;line-height:1.5;letter-spacing:-.1px}
-@media (max-width:480px){.tag{font-size:16px;padding:0 16px}.brand img.logo-main{height:30px}.brand img.logo-uni{height:30px}}
+
+/* header */
+.brand{display:flex;align-items:center;gap:14px;max-width:960px;margin:0 auto;flex-wrap:nowrap}
+.brand img.logo-main{height:40px;width:auto;flex:0 0 auto}
+.brand img.logo-uni{height:40px;width:auto;flex:0 0 auto}
+.brand .suite{font-size:13px;font-weight:700;line-height:1.4;color:var(--accent);letter-spacing:.3px;direction:ltr;text-align:right;min-width:0}
+.tag{max-width:960px;margin:12px auto 0;text-align:center;font-size:19px;font-weight:600;line-height:1.5}
+@media (max-width:480px){.brand img.logo-main{height:30px}.brand img.logo-uni{height:30px}.tag{font-size:16px}}
 </style>
 </head>
 <body>

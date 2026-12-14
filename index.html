@@ -80,7 +80,16 @@
 .brand .logos img.logo-uni{height:40px;width:auto;display:block}
 .brand .suite{font-size:13px;font-weight:700;line-height:1.4;color:var(--accent);letter-spacing:.3px;direction:ltr;text-align:right;flex:0 0 auto;position:relative;top:-8px}
 .brand h1.tag{margin:0;font-size:19px;font-weight:600;line-height:1.4;text-align:center;flex:1 1 auto;direction:rtl;white-space:nowrap;position:relative;top:6px}
-@media (max-width:480px){.brand .logos img.logo-main{height:26px}.brand .logos img.logo-uni{height:26px}.brand h1.tag{font-size:14px}.brand .suite{font-size:10px}}
+/* small screens: shrink everything so the English name never gets clipped on the right */
+@media (max-width:520px){
+  header{padding:10px 12px 12px}
+  .brand{gap:8px}
+  .brand .logos{gap:8px}
+  .brand .logos img.logo-main{height:22px}
+  .brand .logos img.logo-uni{height:22px}
+  .brand h1.tag{font-size:clamp(10px,3.4vw,14px);top:4px}
+  .brand .suite{font-size:clamp(7.5px,2.35vw,10px);letter-spacing:0;padding-right:4px;top:-6px}
+}
 </style>
 </head>
 <body>

@@ -864,6 +864,7 @@ function detectAll(headers, rows){
 
 /* نطاق UTM: بنجرّب 34 و35 و36 و37، ونشوف أي نطاق يحط النقاط على أرض مصر */
 let zonePicked = null;   /* النطاق اللي المستخدم اختاره في الجلسة دي */
+const centralMeridian = z => (z * 6 - 183);   /* خط الطول المركزي للنطاق */
 function pickZone(rows, eCol, nCol){
   const v = rows.slice(0, 400)
     .map(r => [Number(String(r[eCol] ?? "").replace(/,/g,"")), Number(String(r[nCol] ?? "").replace(/,/g,""))])
@@ -899,8 +900,11 @@ function pickZone(rows, eCol, nCol){
   /* اختار المستخدم نطاق قبل كده في الجلسة دي: بنحترم اختياره */
   if (zonePicked !== null && qual.indexOf(zonePicked) >= 0)
     return { zone: zonePicked, outside: false, ask: null };
-  /* أكتر من نطاق محتمل: مش بنختار لوحدنا، بنسأل في سطر واحد
-     (والزرار الأرجح بيجي الأول حسب كثافة العمران) */
+  /* أكتر من نطاق محتمل: لو واحد منهم واضح إنه الأرجح (كثافة عمران أعلى بفرق)،
+     بنختاره ونكتبه على الكارت. بنسأل بس لما الاتنين متقاربين فعلًا. */
+  const s0 = ranked[0].s, s1 = ranked[1].s;
+  if (s0 > 0 && (s1 <= 0 || s0 >= s1 * 1.5))
+    return { zone: ranked[0].z, outside: outsideEgypt, ask: null };
   return { zone: ranked[0].z, outside: outsideEgypt, ask: ranked.slice(0, 2).map(r => r.z) };
 }
 
@@ -1581,7 +1585,7 @@ function render(){
   const src = asking
     ? "النطاق لسه مش متحدد"
     : (mode === "utm"
-        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات`
+        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات`
         : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`);
   rep.innerHTML = `
   <section class="card">
@@ -1801,7 +1805,7 @@ function renderFeatures(){
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
       <span class="srs-v">WGS 1984 · EPSG:4326</span>
-      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
+      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
     </div>
     ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
     ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}

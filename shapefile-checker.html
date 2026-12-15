@@ -281,6 +281,7 @@
   .prog{display:flex;gap:16px;align-items:flex-start;margin-top:10px;flex-wrap:wrap}
   .prog-txt{flex:1 1 220px;min-width:0}
   .prog-count{font-size:15px;color:var(--accent);margin:2px 0 4px;font-variant-numeric:tabular-nums}
+  .prog-step{font-size:12.5px;color:var(--muted);margin:0}
   .pbar{height:2px;background:#e7ecef;border-radius:2px;overflow:hidden;margin:10px 0 0;max-width:300px}
   .pbar span{display:block;height:100%;width:30%;background:var(--accent);will-change:transform;
     animation:pbarMove 1.2s ease-in-out infinite}
@@ -870,7 +871,7 @@ function renderProgress(name, text){
     <div class="prog">
       <div class="prog-txt">
         <p class="prog-count" id="progCount">…</p>
-        <p class="hint" id="progStep">${text}</p>
+        <p class="prog-step" id="progStep">${text}</p>
         <div class="pbar"><span></span></div>
       </div>
     </div>

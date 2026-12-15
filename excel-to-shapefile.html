@@ -322,7 +322,7 @@
   <div class="drop" id="drop" tabindex="0">
     <svg class="di" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M6 2h7l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M13 2v5h5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
     <strong>اسحب ملف <span class="lat">Excel</span> هنا</strong>
-    <p>أو اختار ملف من جهازك</p>
+    <p>أو اختر ملفًا من جهازك</p>
     <input type="file" id="file" accept=".xlsx,.csv,.txt" hidden>
   </div>
 
@@ -334,7 +334,7 @@
   </table>
   </div>
 
-  <div class="sample"><button id="sampleBtn">شوف مثال جاهز</button></div>
+  <div class="sample"><button id="sampleBtn">اعرض مثالًا جاهزًا</button></div>
 
   <div class="row">
     <span id="err"></span>
@@ -370,10 +370,10 @@ const SKIP = {
    "أرقام الشرق والشمال مش في مدى نطاق UTM المكتوب.",
    "تأكد إن العمودين شرق وشمال مش متبدلين، أو صحح الرقم في الإكسيل."],
  "خط العرض خارج المدى (-90 إلى 90)": ["خط العرض خارج النطاق",
-   "خط العرض بيسير من -٩٠ لـ ٩٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
+   "خط العرض من -٩٠ إلى ٩٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
    "صحح الرقم في الإكسيل."],
- "خط الطول خارج المدى (-180 إلى 180)": ["الطول خارج النطاق",
-   "الطول بيسير من -١٨٠ لـ ١٨٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
+ "خط الطول خارج المدى (-180 إلى 180)": ["خط الطول خارج المدى",
+   "خط الطول من -١٨٠ إلى ١٨٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
    "صحح الرقم في الإكسيل."]
 };
 const skipBlock = (list) => {
@@ -386,7 +386,7 @@ const skipBlock = (list) => {
       (m[2]?`<p class="skip-n">الحل: ${m[2]}</p>`:"")+`</div>`;
   }).join("");
   const more = list.length>10 ? `<p class="skips-line">و ${ar(list.length-10)} صفوف تانية</p>` : "";
-  return `<div class="skips"><p class="skips-line">صفوف اتجاهلت: ${head}</p>${rows}${more}</div>`;
+  return `<div class="skips"><p class="skips-line">صفوف استُبعدت: ${head}</p>${rows}${more}</div>`;
 };
 
 const ar = n => String(n).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[d]);
@@ -1293,7 +1293,7 @@ function render(){
   <section class="card">
     <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
-    <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · تجاهل " + ar(skipped.length) + " صف" : ""}</p>
+    <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
       <span class="srs-v">WGS 1984 · EPSG:4326</span>
@@ -1357,14 +1357,14 @@ function computePoints(){
     } else if (state.axis === "range"){
       if (!inBox(lat, EGY.lat[0], EGY.lat[1])){
         skipped.push({ row: rowNo,
-          title: "قيمة خارج النطاق: " + String(r[latCol] ?? "").trim() + " في عمود العرض",
+          title: "قيمة خارج المدى: " + String(r[latCol] ?? "").trim() + " في عمود العرض",
           why: "خط العرض داخل مصر بين ٢٢ و٣٢، والرقم ده برّه النطاق.",
           how: "صحّح الرقم في الإكسل." });
         return;
       }
       if (!inBox(lon, EGY.lon[0], EGY.lon[1])){
         skipped.push({ row: rowNo,
-          title: "قيمة خارج النطاق: " + String(r[lonCol] ?? "").trim() + " في عمود الطول",
+          title: "قيمة خارج المدى: " + String(r[lonCol] ?? "").trim() + " في عمود الطول",
           why: "خط الطول داخل مصر بين ٢٤ و٣٧، والرقم ده برّه النطاق.",
           how: "صحّح الرقم في الإكسل." });
         return;

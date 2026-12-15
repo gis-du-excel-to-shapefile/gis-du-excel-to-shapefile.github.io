@@ -1170,7 +1170,7 @@ const add = (level, text) => issues.push({ level, text });
     const open = shp.features.filter(f => f.closed === false).length;
     if (zero) add("bad", `مقاطع بطول صفر: ${qty(zero,"segment")} داخل الأشكال.`);
     if (dup)  add("warn", `رؤوس مكررة متتالية: ${qty(dup,"vertex")}.`);
-    if (open) add("bad", open===1 ? "فيه مضلع مش مقفول: آخر رأس مختلف عن أول رأس." : `فيه ${fmt(open)} مضلع مش مقفول: آخر رأس في كل واحد مختلف عن أول رأس.`);
+    if (open>1) add("bad", `فيه ${fmt(open)} مضلع مش مقفول: آخر رأس في كل واحد مختلف عن أول رأس.`);
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(`الأشكال: \u2066${fmt(i)} / ${fmt(n)}\u2069`))) add(g.level, g.text);
@@ -1700,4 +1700,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

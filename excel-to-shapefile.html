@@ -288,6 +288,10 @@
   .ask figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:6px}
   #result .swap button.zoneBtn{margin-inline-start:8px}
   .footnote{font-size:12px;color:var(--muted);line-height:1.85;margin:26px 0 0;max-width:78ch}
+  .howto{margin-top:14px}
+  .howto-t{margin:0 0 6px;color:var(--ink)}
+  .howto ol{margin:0;padding-inline-start:20px}
+  .howto li{margin:0 0 6px;line-height:1.9}
   .prog{display:flex;gap:16px;align-items:flex-start;margin-top:10px;flex-wrap:wrap}
   #progMap{display:none;border:1px solid var(--line);border-radius:6px;background:#fff}
   .prog-txt{flex:1 1 220px;min-width:0}
@@ -339,6 +343,14 @@
   <div id="result"></div>
 
   <p class="footnote">ملاحظة: الملف اللي مفيهوش إحداثيات محتاج عمود فيه أسماء أو أرقام مطابقة للـ <span class="lat">Attribute Table</span> في الطبقة اللي هيتربط بيها، وبكده كل صف بيقع في مكانه.</p>
+  <div class="footnote howto">
+    <p class="howto-t">الربط في <span class="lat">ArcGIS Pro</span>:</p>
+    <ol>
+      <li>حمّل الطبقة والجدول على الخريطة، وبعدين كليك يمين على الطبقة واختار <span class="lat">Joins and Relates</span> ثم <span class="lat">Add Join</span>.</li>
+      <li>في <span class="lat">Input Table</span> حط الطبقة، وفي <span class="lat">Input Join Field</span> العمود اللي فيه الأسماء أو الأرقام، وفي <span class="lat">Join Table</span> حط جدول الـ<span class="lat">DBF</span>، وفي <span class="lat">Join Table Field</span> العمود المطابق ليه.</li>
+      <li>عشان الربط يبقى دائم: كليك يمين على الطبقة واختار <span class="lat">Data</span> ثم <span class="lat">Export Features</span>، وسمّي الطبقة الجديدة.</li>
+    </ol>
+  </div>
 </main>
 
 <footer><span class="foot-full">إعداد: محمود طارق سعيد — المستوى الرابع، برنامج نظم المعلومات الجغرافية، كلية الآداب، جامعة دمياط</span><span class="foot-short">إعداد: محمود طارق سعيد — نظم المعلومات الجغرافية، آداب دمياط</span><a class="flink" href="arcgis.html">فتح الناتج في ArcGIS</a></footer>
@@ -1549,4 +1561,4 @@ function wire(){
 wire();
 </script>
 </body>
-    </html>
+  </html>

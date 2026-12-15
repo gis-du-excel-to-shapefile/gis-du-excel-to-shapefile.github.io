@@ -35,6 +35,8 @@
   .drop p{margin:6px 0;color:var(--muted)}
   .drop strong{font-size:17px;color:var(--ink)}
   .hint{font-size:13px;color:var(--muted)}
+  .printbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+  .printbar .hint{margin:0;max-width:60ch}
   .bar{display:flex;gap:10px;align-items:center;margin:16px 0;flex-wrap:wrap}
   button{font:inherit;padding:7px 14px;border-radius:7px;border:1px solid var(--line);background:var(--card);
          color:var(--ink);cursor:pointer}
@@ -50,7 +52,10 @@
   .pill.ok{color:var(--ok);border-color:#bfe0d0;background:#eff8f3}
   .pill.warn{color:var(--warn);border-color:#ecd7ad;background:#fdf6e8}
   .pill.bad{color:var(--bad);border-color:#e8c2c2;background:#fbefef}
+  .pill.na{color:#4a5560;border-color:#d5dbe1;background:#f3f5f7}
+  .issues .na{color:#4a5560}
   .prog{font-size:13px;color:var(--muted);margin-top:2px}
+  .prog-step{min-height:1.4em}
   .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 18px;font-size:14.5px}
   .kv dt{color:var(--muted)}
   .kv dd{margin:0;font-variant-numeric:tabular-nums}
@@ -68,7 +73,7 @@
   .fixlist li{margin:3px 0}
   @media print{
     @page{size:A4;margin:16mm 14mm}
-    header .by, .bar, .drop, .tbl-scroll, footer .noprint, #printBtn, .legend{display:none !important}
+    header .by, .bar, .drop, .tbl-scroll, footer .noprint, #printBtn, .legend, #fixCard, .dlbtn, .row{display:none !important}
     #drop, .bar, .tbl-scroll{display:none !important}
     body{background:#fff;font-size:11pt;color:#000}
     header .suite, header .prog, header h1{display:none !important}
@@ -109,7 +114,7 @@
   .card{overflow-x:auto}
   .tbl-scroll{overflow-x:auto;max-width:100%}
   .spec-table td{white-space:normal;overflow-wrap:anywhere}
-  #resetBtn{display:none}
+  #resetBtn{display:inline-block}
   .spec-table{width:100%;border-collapse:collapse;margin-top:26px;font-size:12.5px;table-layout:auto}
   .spec-table th,.spec-table td{border-top:1px solid var(--line-soft);padding:8px 10px;text-align:right;vertical-align:top}
   .spec-table tr:last-child th,.spec-table tr:last-child td{border-bottom:1px solid var(--line-soft)}
@@ -329,7 +334,7 @@
   </div>
 
   <div class="bar">
-    <button id="printBtn" class="primary" disabled>احفظ التقرير PDF</button>
+    <button id="printBtn" class="primary" disabled>اطبع التقرير أو احفظه PDF</button>
     <button id="resetBtn" disabled>ملف آخر</button>
     <span id="err"></span>
   </div>
@@ -890,13 +895,15 @@ const REM = (t, level) => {
   if (t.includes(".prj")) return ["الملف مفيهوش تعريف الإسقاط، فالأداة مش عارفة الإحداثيات بنظام إيه.","حدّد الإسقاط من ArcGIS (Define Projection)، أو أعد التحويل من هنا."];
   if (t.includes(".cpg")) return ["مفيش ملف يحدد ترميز الحروف، فالعربي بيطلع مشوّه في ArcGIS.","أعد التصدير من هنا، أو أضف ملف .cpg بترميز UTF-8."];
   if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز ١٢٥٢ فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
+  if (t.includes("غير موجود") && t.includes(".dbf")) return ["ملف الجدول .dbf هو نص البيانات، ومن غيره ArcGIS مش هيفتح الطبقة.","أعد تصدير الحزمة كاملة من هنا، أو اضغط الملفات الخمسة مع بعض في ZIP واحد."];
+  if (t.includes("غير موجود") && t.includes(".prj")) return ["ملف .prj هو تعريف الإسقاط، ومن غيره ArcGIS مش عارف الإحداثيات بنظام إيه.","أعد التصدير من هنا، والأداة بتكتب .prj مع كل ملف."];
   if (t.includes("غير موجود")) return ["الحزمة ناقصة ملف من ملفات Shapefile الأساسية.","اضغط الملفات الخمسة مع بعض في ZIP واحد وأعد الرفع."];
   if (t.includes("اسم حقل فيه حروف عربية")) return ["Shapefile مش بيقبل أسماء حقول عربية، والأداة بتحوّلها لاتيني لما تحوّل من هنا.","أعد التحويل من هنا، أو غيّر اسم الحقل في ArcGIS لاسم لاتيني قصير."];
   if (t.includes("أطول من عشرة")) return ["حد اسم الحقل في dbf عشرة حروف، والزيادة بتتقص وبتلخبط الأعمدة.","قصّ الاسم لعشرة حروف من ArcGIS، أو أعد التحويل من هنا."];
   if (t.includes("مكرّرة")) return ["حقلين بنفس الاسم، فـ ArcGIS بيفتح واحد ويسيب التاني.","غيّر اسم واحد منهم من ArcGIS، أو أعد التحويل من هنا."];
   if (t.includes("طول حقل")) return ["طول الحقل النصي لازم يكون من ١ إلى ٢٥٤.","أعد التحويل من هنا، والأداة بتحسب الطول من المحتوى."];
-  if (t.includes("بالدرجات، بس ملف") ) return ["ملف ⁨.prj⁩ بيقول إن الإحداثيات أمتار، والأرقام نفسها درجات.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁨.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
-  if (t.includes("كبيرة (متر)، بس ملف")) return ["ملف ⁨.prj⁩ بيقول درجات، والأرقام نفسها بالمتر.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁨.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
+  if (t.includes("بالدرجات، بس ملف") ) return ["ملف ⁦.prj⁩ بيقول إن الإحداثيات أمتار، والأرقام نفسها درجات.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁦.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
+  if (t.includes("كبيرة (متر)، بس ملف")) return ["ملف ⁦.prj⁩ بيقول درجات، والأرقام نفسها بالمتر.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁦.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
   if (t.includes("Z أو M")) return ["الملف متسجّل ثلاثي الأبعاد أو فيه قيم M، وده مش مطلوب لنقاط عادية.","صدّر النقاط ثنائية الأبعاد من ArcGIS، أو أعد التحويل من هنا."];
   if (t.includes("السجلات") || t.includes("عدد")) return ["عدد الأشكال مش زي عدد السجلات، فملف الجدول ناقص أو فيه صفوف زيادة.","أعد التصدير من هنا، أو راجع الجدول في ArcGIS قبل التسليم."];
   if (t.includes("فارغ") || t.includes("الحقول")) return ["فيه حقل مفيهوش قيم، وده بيصعّب التصنيف أو الترميز على الخريطة.","املأ الحقل في الإكسيل وأعد التحويل، أو احذف العمود لو مش محتاجه."];
@@ -939,7 +946,7 @@ const add = (level, text) => issues.push({ level, text });
   const present = Object.keys(files).map(n => n.split("/").pop().toLowerCase());
   const need = [".shp", ".shx", ".dbf", ".prj"];
   for (const ext of need) if (!present.includes(shpName.toLowerCase() + ext))
-    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁨${ext}⁩ غير موجود${ext === ".dbf" ? "، والجدول هو نص البيانات؛ ArcGIS مش هيفتح الطبقة من غيره" : ""}.`);
+    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁦${ext}⁩ غير موجود${ext === ".dbf" ? "، والجدول هو نص البيانات؛ ArcGIS مش هيفتح الطبقة من غيره" : ""}.`);
   if (present.includes(shpName.toLowerCase() + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
 
   // ترميز الحروف: القيم اللي مش هتعدّي للـ ArcGIS
@@ -977,15 +984,15 @@ const add = (level, text) => issues.push({ level, text });
     add("warn", "الشكل فيه Z أو M، والأفضل نقطة ثنائية الأبعاد.");
 
   if (!present.includes(shpName.toLowerCase() + ".cpg") && dbf && dbf.fields.some(f => f.type === "C"))
-    add("warn", "لا يوجد ملف ⁨.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁨ArcGIS⁩.");
+    add("warn", "لا يوجد ملف ⁦.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁦ArcGIS⁩.");
 
   // الإسقاط
   if (prj && !prj.valid){
-    add("bad", "ملف ⁨.prj⁩ مش مفهوم: مش فيه تعريف إسقاط مقروء، فالأداة مش عارفة الإحداثيات بنظام إيه. حدّد الإسقاط من ArcGIS (Define Projection).");
+    add("bad", "ملف ⁦.prj⁩ مش مفهوم: مش فيه تعريف إسقاط مقروء، فالأداة مش عارفة الإحداثيات بنظام إيه. حدّد الإسقاط من ArcGIS (Define Projection).");
   } else if (prj){
-    add("ok", `يوجد ملف ⁨.prj⁩، والإسقاط: ⁨${prj.name}⁩.`);
-    if (prj.epsg) add("ok", `رمز ⁨EPSG⁩ المعلن في الملف: ⁨${prj.epsg}⁩.`);
-    else add("warn", "ملف ⁨.prj⁩ لا يحمل رمز ⁨EPSG⁩ صريحًا؛ عُرِّف الاسم فقط.");
+    add("ok", `يوجد ملف ⁦.prj⁩، والإسقاط: ⁦${prj.name}⁩.`);
+    if (prj.epsg) add("ok", `رمز ⁦EPSG⁩ المعلن في الملف: ⁦${prj.epsg}⁩.`);
+    else add("warn", "ملف ⁦.prj⁩ لا يحمل رمز ⁦EPSG⁩ صريحًا؛ عُرِّف الاسم فقط.");
     if (!prj.isProjected) add("warn", "الإسقاط جغرافي (درجات)؛ قياس المساحات والأطوال به يعطي أرقامًا غير صحيحة.");
     if (prj.unit) add("ok", `وحدة الإحداثيات في الملف: ${prj.unit}.`);
     /* الأرقام نفسها لازم تشبه الإسقاط المعلن */
@@ -994,9 +1001,9 @@ const add = (level, text) => issues.push({ level, text });
       const degLike = Math.abs(b[0]) <= 180 && Math.abs(b[2]) <= 180 && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
       const metLike = Math.max(Math.abs(b[0]), Math.abs(b[2]), Math.abs(b[1]), Math.abs(b[3])) >= 10000;
       if (prj.isProjected && degLike)
-        add("bad", "الأرقام في الملف بالدرجات، بس ملف ⁨.prj⁩ بيقول إسقاط UTM بالأمتار؛ الطبقة هتقع في مكان غلط في ArcGIS.");
+        add("bad", "الأرقام في الملف بالدرجات، بس ملف ⁦.prj⁩ بيقول إسقاط UTM بالأمتار؛ الطبقة هتقع في مكان غلط في ArcGIS.");
       if (!prj.isProjected && metLike)
-        add("bad", "الأرقام في الملف كبيرة (متر)، بس ملف ⁨.prj⁩ بيقول إسقاط جغرافي بالدرجات؛ الطبقة هتقع في مكان غلط في ArcGIS.");
+        add("bad", "الأرقام في الملف كبيرة (متر)، بس ملف ⁦.prj⁩ بيقول إسقاط جغرافي بالدرجات؛ الطبقة هتقع في مكان غلط في ArcGIS.");
       /* النطاق المعلن: لو الأرقام بتطلع برّه مداه، غالبًا النطاق غلط */
       const uz = utmZoneOf(prj);
       if (prj.isProjected && uz && !degLike){
@@ -1008,7 +1015,7 @@ const add = (level, text) => issues.push({ level, text });
       }
     }
   } else {
-    add("bad", "لا يوجد ملف ⁨.prj⁩؛ الملف بلا إسقاط معرّف.");
+    add("bad", "لا يوجد ملف ⁦.prj⁩؛ الملف بلا إسقاط معرّف.");
   }
 
   // الطبقة الفاضية
@@ -1019,29 +1026,29 @@ const add = (level, text) => issues.push({ level, text });
 
   // طول الملف المعلن في الرأس مقابل الطول الحقيقي
   if (shp && shp.declaredLen !== shp.actualLen)
-    add("bad", `طول ملف ⁨.shp⁩ المسجّل في الرأس ${fmt(shp.declaredLen)} بايت والمقاس فعلًا ${fmt(shp.actualLen)} بايت؛ الملف مقصوص أو فيه بايتات زيادة.`);
+    add("bad", `طول ملف ⁦.shp⁩ المسجّل في الرأس ${fmt(shp.declaredLen)} بايت والمقاس فعلًا ${fmt(shp.actualLen)} بايت؛ الملف مقصوص أو فيه بايتات زيادة.`);
 
-  // جدول ⁨.shx⁩: الإزاحات لازم تطابق مواضع السجلات في ⁨.shp⁩
+  // جدول ⁦.shx⁩: الإزاحات لازم تطابق مواضع السجلات في ⁦.shp⁩
   if (shp && files && shp.recOffsets){
     const shxKey = Object.keys(files).find(n => n.toLowerCase() === (shpName.toLowerCase() + ".shx"));
     if (shxKey){
       const sb = files[shxKey];
       const sBuf = sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.byteLength);
       if (sBuf.byteLength < 100){
-        add("bad", "ملف ⁨.shx⁩ أصغر من رأسه (100 بايت)، فالفهرس تالف.");
+        add("bad", "ملف ⁦.shx⁩ أصغر من رأسه (100 بايت)، فالفهرس تالف.");
       } else {
         const sdv = new DataView(sBuf);
         const n = Math.floor((sBuf.byteLength - 100) / 8);
         if (n !== shp.features.length)
-          add("bad", `فهرس ⁨.shx⁩ فيه ${fmt(n)} مدخل، وملف ⁨.shp⁩ فيه ${fmt(shp.features.length)} شكل.`);
+          add("bad", `فهرس ⁦.shx⁩ فيه ${fmt(n)} مدخل، وملف ⁦.shp⁩ فيه ${fmt(shp.features.length)} شكل.`);
         else {
           let bad = 0, first = 0;
           for (let i = 0; i < n; i++){
             const off = sdv.getInt32(100 + 8 * i, false) * 2;
             if (off !== shp.recOffsets[i]){ bad++; if (!first) first = i + 1; }
           }
-          if (bad) add("bad", `${fmt(bad)} مدخل في ⁨.shx⁩ إزاحته مش مطابقة لموضع السجل في ⁨.shp⁩ (أولهم السجل ${fmt(first)})؛ ArcGIS ممكن يقرا الشكل الغلط.`);
-          else add("ok", "إزاحات ⁨.shx⁩ مطابقة لمواضع السجلات في ⁨.shp⁩.");
+          if (bad) add("bad", `${fmt(bad)} مدخل في ⁦.shx⁩ إزاحته مش مطابقة لموضع السجل في ⁦.shp⁩ (أولهم السجل ${fmt(first)})؛ ArcGIS ممكن يقرا الشكل الغلط.`);
+          else add("ok", "إزاحات ⁦.shx⁩ مطابقة لمواضع السجلات في ⁦.shp⁩.");
         }
       }
     }
@@ -1071,7 +1078,7 @@ const add = (level, text) => issues.push({ level, text });
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
-    add("ok", "فحص الفراغات بين المضلعات المتجاورة مش متاح في المتصفح؛ الأداة بتقول التراكب والسلافر.");
+    add("na", "فحص الفراغات بين المضلعات المتجاورة مش متاح في المتصفح؛ الأداة بتقول التراكب والأشكال الرفيعة.");
   }
 
   const counts2 = {};
@@ -1082,20 +1089,20 @@ const add = (level, text) => issues.push({ level, text });
   // سبب مختصر تحت الحكم: التنبيه والخطأ لازم يقولوا ليه
   const shortWhy = (t) => {
     if (t.includes("برّه مدى النطاق")) return "النطاق في .prj مش مطابق للأرقام";
-    if (t.includes("بالدرجات، بس ملف") || t.includes("كبيرة (متر)، بس ملف")) return "الأرقام مش مطابقة للإسقاط في \u2068.prj\u2069";
+    if (t.includes("بالدرجات، بس ملف") || t.includes("كبيرة (متر)، بس ملف")) return "الأرقام مش مطابقة للإسقاط في \u2066.prj\u2069";
     if (t.includes("بيتراكب")) return "مضلعان فوق بعض";
     if (t.includes("بيتقاطع مع نفسه")) return "مضلع بيتقاطع مع نفسه";
     if (t.includes("فاضية") || t.includes("0 شكل") || t.includes("من غير هندسة")) return "الطبقة مفيهاش أشكال";
     if (t.includes("مقصوص")) return "الملف ناقص بايتات";
-    if (t.includes("مش مفهوم")) return "تعريف الإسقاط في ⁨.prj⁩ مش مقروء";
-    if (t.includes("غير موجود") && t.includes(".cpg")) return "ناقص ملف \u2068.cpg\u2069";
-    if (t.includes("غير موجود") && t.includes(".prj")) return "ناقص ملف \u2068.prj\u2069";
-    if (t.includes("غير موجود") && t.includes(".shx")) return "ناقص ملف \u2068.shx\u2069";
-    if (t.includes("غير موجود") && t.includes(".dbf")) return "ناقص ملف \u2068.dbf\u2069";
-    if (t.includes("غير موجود") && t.includes(".shp")) return "ناقص ملف \u2068.shp\u2069";
-    if (t.includes(".cpg")) return "ملف \u2068.cpg\u2069 ناقص أو مش مقروء";
-    if (t.includes(".prj")) return "ملف \u2068.prj\u2069 فيه مشكلة";
-    if (t.includes(".dbf")) return "ملف \u2068.dbf\u2069 فيه مشكلة";
+    if (t.includes("مش مفهوم")) return "تعريف الإسقاط في ⁦.prj⁩ مش مقروء";
+    if (t.includes("غير موجود") && t.includes(".cpg")) return "ناقص ملف \u2066.cpg\u2069";
+    if (t.includes("غير موجود") && t.includes(".prj")) return "ناقص ملف \u2066.prj\u2069";
+    if (t.includes("غير موجود") && t.includes(".shx")) return "ناقص ملف \u2066.shx\u2069";
+    if (t.includes("غير موجود") && t.includes(".dbf")) return "ناقص ملف \u2066.dbf\u2069";
+    if (t.includes("غير موجود") && t.includes(".shp")) return "ناقص ملف \u2066.shp\u2069";
+    if (t.includes(".cpg")) return "ملف \u2066.cpg\u2069 ناقص أو مش مقروء";
+    if (t.includes(".prj")) return "ملف \u2066.prj\u2069 فيه مشكلة";
+    if (t.includes(".dbf")) return "ملف \u2066.dbf\u2069 فيه مشكلة";
     if (t.includes("حروف عربية")) return "أسماء حقول عربية";
     if (t.includes("أطول من عشرة")) return "اسم حقل أطول من عشرة حروف";
     if (t.includes("مكرّرة") || t.includes("مكررة")) return "حقول مكررة";
@@ -1104,7 +1111,7 @@ const add = (level, text) => issues.push({ level, text });
     if (t.includes("السجلات") || t.includes("عدد")) return "عدد الأشكال مش زي عدد السجلات";
     if (t.includes("فارغ")) return "حقل مفيهوش قيم";
     if (t.includes("هندس") || t.includes("شكل")) return "شكل ناقص أو غير صالح";
-    return t.replace(/⁨|⁩/g, "").replace(/\.$/, "");
+    return t.replace(/⁦|⁩/g, "").replace(/\.$/, "");
   };
   const sameLevel = issues.filter(i => i.level === worst);
   const whyLine = (worst === "ok" || !sameLevel.length) ? ""
@@ -1190,10 +1197,18 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>النتائج</h2>
     <ul class="issues">
-      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : "سليم"}</span> ${esc(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${esc(r[0])}</span><span class="skip-n">الحل: ${esc(r[1])}</span>`:""})()}</li>`).join("")}
+      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${esc(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${esc(r[0])}</span><span class="skip-n">الحل: ${esc(r[1])}</span>`:""})()}</li>`).join("")}
     </ul>
   </section>`;
-  { const pb = document.getElementById("printBtn"); if (pb) rep.appendChild(pb); }
+  { const pb = document.getElementById("printBtn");
+    if (pb){
+      const box = document.createElement("div");
+      box.className = "printbar noprint";
+      box.innerHTML = '<p class="hint">الزر بيفتح نافذة الطباعة في المتصفح؛ من هناك اختار «حفظ كـ PDF». شيل علامة «Headers and footers» علشان المتصفح ميطبعش مسار الملف فوق الورقة.</p>';
+      box.appendChild(pb);
+      rep.prepend(box);
+    }
+  }
 
 
   const canvas = document.getElementById("preview");
@@ -1245,6 +1260,9 @@ function renderCancelled(name){
 `;
 }
 function renderError(name, msg){
+  const pb0 = document.getElementById("printBtn"), rb0 = document.getElementById("resetBtn");
+  if (pb0) pb0.disabled = true;
+  if (rb0) rb0.disabled = false;
   const rep = document.getElementById("report");
   rep.innerHTML = `
   <section class="card">
@@ -1432,7 +1450,7 @@ function fixCardHTML(plan){
   const rows = plan.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("");
   return `<section class="card" id="fixCard">
   <h2>تصليح الأخطاء اللي تتصلح</h2>
-  <p class="lead">${fmt(plan.length)} سجل فيهم حاجات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁨.prj⁩ و⁨.cpg⁩ بتفضل زي ما هي بالبايت.</p>
+  <p class="lead">${fmt(plan.length)} سجل فيهم حاجات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁦.prj⁩ و⁦.cpg⁩ بتفضل زي ما هي بالبايت.</p>
   <ul class="fixlist">${rows}</ul>
   <div class="row"><button id="fixBtn" class="primary">صلّح ونزّل الحزمة</button></div>
   <p class="prog-step" id="fixMsg"></p>
@@ -1479,7 +1497,7 @@ async function handleZip(buffer, name){
   progStep("فك ضغط الحزمة"); await tick();
   const files = await unzip(buffer);
   const shpKey = Object.keys(files).find(n => n.toLowerCase().endsWith(".shp"));
-  if (!shpKey) throw new Error("لا يوجد ملف ⁨.shp⁩ داخل الحزمة.");
+  if (!shpKey) throw new Error("لا يوجد ملف ⁦.shp⁩ داخل الحزمة.");
   const base = shpKey.replace(/\.shp$/i, "");
   const shpName = shpKey.split("/").pop().replace(/\.shp$/i, "");
   const find = (ext) => {
@@ -1492,7 +1510,7 @@ async function handleZip(buffer, name){
   progStep("قراءة الهندسة"); await tick();
   let shp;
   try { shp = parseShp(shpBuffer); }
-  catch (e){ throw new Error("ملف ⁨.shp⁩ مقصوص أو تالف: مقدرتش أقرأ السجلات كاملة. أعد تصدير الملف من ArcGIS أو من هنا."); }
+  catch (e){ throw new Error("ملف ⁦.shp⁩ مقصوص أو تالف: مقدرتش أقرأ السجلات كاملة. أعد تصدير الملف من ArcGIS أو من هنا."); }
   progCount(fmt(shp.features.length) + " شكل");
   if (shp.features.length > 20000) progWarn(`الحزمة فيها ${fmt(shp.features.length)} شكل، والفحص ممكن ياخد وقت. سيب الصفحة مفتوحة.`);
   checkCancel();
@@ -1500,7 +1518,7 @@ async function handleZip(buffer, name){
   let dbf = null;
   if (dbfBuf){
     try { dbf = parseDbf(dbfBuf.buffer); }
-    catch (e){ throw new Error("ملف ⁨.dbf⁩ مقصوص أو تالف: مقدرتش أقرأ الجدول. أعد تصدير الملف من ArcGIS أو من هنا."); }
+    catch (e){ throw new Error("ملف ⁦.dbf⁩ مقصوص أو تالف: مقدرتش أقرأ الجدول. أعد تصدير الملف من ArcGIS أو من هنا."); }
   }
   if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
   progStep("فحص الإسقاط والحقول"); await tick();
@@ -1568,4 +1586,4 @@ function wire(){
 wire();
 </script>
 </body>
-    </html>
+  </html>

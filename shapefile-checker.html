@@ -308,7 +308,7 @@
   <div class="drop" id="drop" tabindex="0">
     <svg class="di" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M6 2h7l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M13 2v5h5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
     <strong>اسحب ملف <span class="lat">ZIP</span> فيه <span class="lat">Shapefile</span> هنا</strong>
-    <p>أو اختار ملف من جهازك</p>
+    <p>أو اختر ملفًا من جهازك</p>
     <input type="file" id="file" accept=".zip" hidden>
   </div>
 
@@ -650,13 +650,13 @@ function renderReport(state){
   
 const REM = (t) => {
   if (t.includes(".prj")) return ["الملف مفيهوش تعريف الإسقاط، فالأداة مش عارفة الإحداثيات بنظام إيه.","حدّد الإسقاط من ArcGIS (Define Projection)، أو أعد التحويل من هنا."];
-  if (t.includes(".cpg")) return ["مفيش ملف بيقول للحروف تترمز بإيه، فالعربي بيطلع مشوّه في ArcGIS.","أعد التصدير من هنا، أو أضف ملف .cpg بترميز UTF-8."];
+  if (t.includes(".cpg")) return ["مفيش ملف يحدد ترميز الحروف، فالعربي بيطلع مشوّه في ArcGIS.","أعد التصدير من هنا، أو أضف ملف .cpg بترميز UTF-8."];
   if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز ١٢٥٢ فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
   if (t.includes("غير موجود")) return ["الحزمة ناقصة ملف من ملفات Shapefile الأساسية.","اضغط الملفات الخمسة مع بعض في ZIP واحد وأعد الرفع."];
   if (t.includes("اسم حقل فيه حروف عربية")) return ["Shapefile مش بيقبل أسماء حقول عربية، والأداة بتحوّلها لاتيني لما تحوّل من هنا.","أعد التحويل من هنا، أو غيّر اسم الحقل في ArcGIS لاسم لاتيني قصير."];
   if (t.includes("أطول من عشرة")) return ["حد اسم الحقل في dbf عشرة حروف، والزيادة بتتقص وبتلخبط الأعمدة.","قصّ الاسم لعشرة حروف من ArcGIS، أو أعد التحويل من هنا."];
   if (t.includes("مكرّرة")) return ["حقلين بنفس الاسم، فـ ArcGIS بيفتح واحد ويسيب التاني.","غيّر اسم واحد منهم من ArcGIS، أو أعد التحويل من هنا."];
-  if (t.includes("طول حقل")) return ["طول الحقل النصي لازم يكون من ١ لـ ٢٥٤.","أعد التحويل من هنا، والأداة بتحسب الطول من المحتوى."];
+  if (t.includes("طول حقل")) return ["طول الحقل النصي لازم يكون من ١ إلى ٢٥٤.","أعد التحويل من هنا، والأداة بتحسب الطول من المحتوى."];
   if (t.includes("بالدرجات، بس ملف") ) return ["ملف ⁨.prj⁩ بيقول إن الإحداثيات أمتار، والأرقام نفسها درجات.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁨.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
   if (t.includes("كبيرة (متر)، بس ملف")) return ["ملف ⁨.prj⁩ بيقول درجات، والأرقام نفسها بالمتر.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁨.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
   if (t.includes("Z أو M")) return ["الملف متسجّل ثلاثي الأبعاد أو فيه قيم M، وده مش مطلوب لنقاط عادية.","صدّر النقاط ثنائية الأبعاد من ArcGIS، أو أعد التحويل من هنا."];
@@ -750,10 +750,10 @@ const add = (level, text) => issues.push({ level, text });
     const zero = shp.features.reduce((s, f) => s + f.zeroSegments, 0);
     const dup  = shp.features.reduce((s, f) => s + f.dupVertices, 0);
     const open = shp.features.filter(f => f.closed === false).length;
-    if (zero) add("bad", `${fmt(zero)} قطعة بطول صفر داخل الأشكال.`);
+    if (zero) add("bad", `${fmt(zero)} مقطع بطول صفر داخل الأشكال.`);
     if (dup)  add("warn", `${fmt(dup)} رأسًا مكررًا متتاليًا.`);
     if (open) add("bad", `${fmt(open)} مضلعًا غير مغلق.`);
-    if (!zero && !dup && !open) add("ok", "لا قطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
+    if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
   }
 
   const counts2 = {};
@@ -779,7 +779,7 @@ const add = (level, text) => issues.push({ level, text });
     if (t.includes("Z أو M")) return "الملف ثلاثي الأبعاد";
     if (t.includes("السجلات") || t.includes("عدد")) return "عدد الأشكال مش زي عدد السجلات";
     if (t.includes("فارغ")) return "حقل مفيهوش قيم";
-    if (t.includes("هندس") || t.includes("شكل")) return "شكل ناقص أو مكسور";
+    if (t.includes("هندس") || t.includes("شكل")) return "شكل ناقص أو غير صالح";
     return t.replace(/⁨|⁩/g, "").replace(/\.$/, "");
   };
   const sameLevel = issues.filter(i => i.level === worst);
@@ -839,7 +839,7 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>الحقول</h2>
     ${dbf ? `<table>
-      <thead><tr><th>الاسم</th><th>النوع</th><th>الطول</th><th>الكسور</th><th>خانات فاضية</th></tr></thead>
+      <thead><tr><th>الاسم</th><th>النوع</th><th>الطول</th><th>الخانات العشرية</th><th>قيم فارغة</th></tr></thead>
       <tbody>${dbf.fields.map(f => `<tr>
         <td>${esc(f.name)}</td><td>${esc(f.type)}</td><td class="num">${f.len}</td><td class="num">${f.dec}</td>
         <td class="num">${fmt(empty[f.name])}${empty[f.name] ? "" : ""}</td></tr>`).join("")}</tbody>
@@ -981,4 +981,4 @@ function wire(){
 wire();
 </script>
 </body>
-      </html>
+  </html>

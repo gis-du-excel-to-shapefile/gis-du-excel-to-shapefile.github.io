@@ -298,6 +298,12 @@
   .pbar span{display:block;height:100%;width:30%;background:var(--accent);will-change:transform;
     animation:pbarMove 1.2s ease-in-out infinite}
   @keyframes pbarMove{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
+  button:disabled, button.primary:disabled, .cancelBtn:disabled{
+    opacity:1;background:#eef0f1;border-color:#d4d9dd;color:#68727b;
+    box-shadow:none;text-shadow:none;cursor:not-allowed;
+  }
+  #report:empty, #result:empty{display:none}
+  main:has(> #report:empty) > .bar{display:none}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317506b'/%3E%3Cpath d='M16 7l7 4v9l-7 4-7-4v-9z' fill='%23ffffff' opacity='.92'/%3E%3C/svg%3E">
 </head>
@@ -1652,4 +1658,4 @@ function wire(){
 wire();
 </script>
 </body>
-                                                      </html>
+  </html>

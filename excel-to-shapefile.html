@@ -946,6 +946,147 @@ function makeZip(entries){
   return new Blob([...parts, ...central, eocd], {type:"application/zip"});
 }
 
+/* ============ مضلعات وخطوط: صفوف مجمّعة بكود ============ */
+let geomPicked = null;   /* مضلع ولا خط، لو المستخدم اختار */
+
+function findGroupCol(headers, rows, lonCol, latCol){
+  let best = -1, bestScore = 0;
+  for (let i = 0; i < headers.length; i++){
+    if (i === lonCol || i === latCol) continue;
+    const vals = [];
+    for (const r of rows){ const v = String(r[i] ?? "").trim(); if (v !== "") vals.push(v); }
+    if (vals.length < rows.length * 0.9) continue;
+    const counts = new Map();
+    for (const v of vals) counts.set(v, (counts.get(v) || 0) + 1);
+    if (counts.size < 2) continue;
+    const avg = vals.length / counts.size;
+    if (avg < 3) continue;   /* القيم بتتكرر ٣ صفوف في المتوسط على الأقل */
+    if (avg > bestScore){ bestScore = avg; best = i; }
+  }
+  return best;
+}
+
+const samePt = (a, b) => Math.abs(a[0]-b[0]) < 1e-12 && Math.abs(a[1]-b[1]) < 1e-12;
+
+function buildFeatures(){
+  const rows = state.rows;
+  const lonCol = state.mode === "utm" ? state.east : state.lon;
+  const latCol = state.mode === "utm" ? state.north : state.lat;
+  const gCol = state.groupCol;
+  const groups = new Map(), skipped = [];
+  rows.forEach((r, i) => {
+    const key = String(r[gCol] ?? "").trim();
+    const a = Number(String(r[lonCol] ?? "").replace(/,/g,""));
+    const b = Number(String(r[latCol] ?? "").replace(/,/g,""));
+    if (!key){ skipped.push({ row: i+2, reason: "صف من غير كود للمجموعة" }); return; }
+    if (!isFinite(a) || !isFinite(b) || String(r[lonCol] ?? "").trim() === "" || String(r[latCol] ?? "").trim() === ""){ skipped.push({ row: i+2, reason: "إحداثيات غير رقمية أو فارغة" }); return; }
+    let lon = a, lat = b;
+    if (state.mode === "utm"){
+      if (a < 100000 || a > 999999 || b < 0 || b > 10000000){ skipped.push({ row: i+2, reason: "قيم UTM خارج المدى المتوقع" }); return; }
+      const ll = utmToLatLon(a, b, state.zone, false); lon = ll.lon; lat = ll.lat;
+    }
+    let g = groups.get(key);
+    if (!g){ g = { key, parts: [], lastRow: -10, row: r }; groups.set(key, g); }
+    /* الصفوف المتقطعة تبقى أجزاء منفصلة، مش حلقة واحدة ملخبطة */
+    if (!g.parts.length || i !== g.lastRow + 1) g.parts.push([]);
+    g.parts[g.parts.length - 1].push([lon, lat]);
+    g.lastRow = i;
+  });
+  return { groups, skipped };
+}
+
+function ringArea(ring){
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  return a / 2;
+}
+
+/* مضلع: الحلقة تتقفل، والاتجاه مع عقارب الساعة (زي ArcGIS) */
+function closeRing(ring){
+  const out = ring.slice();
+  if (out.length && !samePt(out[0], out[out.length-1])) out.push(out[0].slice());
+  if (ringArea(out) > 0) out.reverse();
+  return out;
+}
+
+function featureRecords(){
+  const out = [], bad = [];
+  for (const g of state.features){
+    const parts = [];
+    for (const p of g.parts){
+      if (state.geom === "poly"){
+        const ring = closeRing(p);
+        if (ring.length < 4){ bad.push({ key: g.key, reason: "أقل من ٣ رؤوس، مش ممكن تبقى مضلع" }); continue; }
+        parts.push(ring);
+      } else {
+        if (p.length < 2){ bad.push({ key: g.key, reason: "أقل من رأسين، مش ممكن تبقى خط" }); continue; }
+        parts.push(p);
+      }
+    }
+    if (parts.length) out.push({ key: g.key, parts, row: g.row });
+  }
+  return { records: out, bad };
+}
+
+function buildShpGeom(records, shapeType){
+  const recLen = r => {
+    let nPts = 0;
+    for (const p of r.parts) nPts += p.length;
+    return 4 + 32 + 4 + 4 + r.parts.length*4 + nPts*16;
+  };
+  let shpLen = 100;
+  for (const r of records) shpLen += 8 + recLen(r);
+  const shxLen = 100 + records.length*8;
+  const shp = new ArrayBuffer(shpLen), shx = new ArrayBuffer(shxLen);
+  const sv = new DataView(shp), xv = new DataView(shx);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const r of records) for (const p of r.parts) for (const [x, y] of p){
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const head = (dv, len) => {
+    dv.setInt32(0, 9994, false);
+    dv.setInt32(24, len/2, false);
+    dv.setInt32(28, 1000, true);
+    dv.setInt32(32, shapeType, true);
+    dv.setFloat64(36, minX, true); dv.setFloat64(44, minY, true);
+    dv.setFloat64(52, maxX, true); dv.setFloat64(60, maxY, true);
+    dv.setFloat64(68, 0, true); dv.setFloat64(76, 0, true);
+    dv.setFloat64(84, 0, true); dv.setFloat64(92, 0, true);
+  };
+  head(sv, shpLen); head(xv, shxLen);
+  let off = 100;
+  records.forEach((r, i) => {
+    const start = off;
+    let nPts = 0;
+    for (const p of r.parts) nPts += p.length;
+    const cLen = recLen(r);
+    sv.setInt32(off, i+1, false);
+    sv.setInt32(off+4, cLen/2, false);
+    let rMinX = Infinity, rMinY = Infinity, rMaxX = -Infinity, rMaxY = -Infinity;
+    for (const p of r.parts) for (const [x, y] of p){
+      if (x < rMinX) rMinX = x; if (x > rMaxX) rMaxX = x;
+      if (y < rMinY) rMinY = y; if (y > rMaxY) rMaxY = y;
+    }
+    sv.setInt32(off+8, shapeType, true);
+    sv.setFloat64(off+12, rMinX, true); sv.setFloat64(off+20, rMinY, true);
+    sv.setFloat64(off+28, rMaxX, true); sv.setFloat64(off+36, rMaxY, true);
+    sv.setInt32(off+44, r.parts.length, true);
+    sv.setInt32(off+48, nPts, true);
+    let pOff = off + 52;
+    let ptIdx = 0;
+    for (const p of r.parts){ sv.setInt32(pOff, ptIdx, true); pOff += 4; ptIdx += p.length; }
+    for (const p of r.parts) for (const [x, y] of p){
+      sv.setFloat64(pOff, x, true); sv.setFloat64(pOff+8, y, true); pOff += 16;
+    }
+    off = pOff;
+    xv.setInt32(100 + i*8, start/2, false);
+    xv.setInt32(100 + i*8 + 4, cLen/2, false);
+  });
+  return { shp: new Uint8Array(shp), shx: new Uint8Array(shx) };
+}
+
 function buildShp(points){
   const n = points.length;
   const shpLen = 100 + n*28, shxLen = 100 + n*8;
@@ -1165,7 +1306,8 @@ function drawMap(canvas, pts, opts){
 const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
                 mode: "latlon", zone: 36, south: false, zoneOutside: false, axis: "ok",
                 ask: null, sheets: [], labelCol: -1, radius: 4, meta: {}, log: [],
-                sheetAsk: null, sheetUsed: null };
+                sheetAsk: null, sheetUsed: null, groupCol: -1, features: [], featureSkipped: [],
+                geom: null, geomAsk: false };
 
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
@@ -1380,6 +1522,8 @@ function renderTables(){
 }
 
 function render(){
+  if (state.mode === "geomask"){ renderGeomAsk(); return; }
+  if (state.mode === "features"){ renderFeatures(); return; }
   if (state.mode === "sheetask"){ renderSheetAsk(); return; }
   if (state.mode === "table"){ renderTables(); return; }
   const rep = document.getElementById("result");
@@ -1542,6 +1686,106 @@ function download(blob, name){
 
 const WGS84_WKT = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
 
+/* حقول المضلع/الخط: من أول صف في كل مجموعة، من غير أعمدة الإحداثيات */
+function featureFields(){
+  const skip = new Set([state.mode === "utm" ? state.east : state.lon,
+                        state.mode === "utm" ? state.north : state.lat]);
+  const used = new Set(), enc = new TextEncoder();
+  let textIdx = 0, valIdx = 0;
+  const out = [];
+  state.headers.forEach((h, i) => {
+    if (skip.has(i)) return;
+    const src = String(h || ("عمود " + (i+1)));
+    let w = 1;
+    for (const g of state.features) w = Math.max(w, enc.encode(String(g.row[i] ?? "")).length);
+    const allNum = state.features.every(g => {
+      const v = String(g.row[i] ?? "").trim();
+      return v === "" || isFinite(Number(v.replace(/,/g,"")));
+    });
+    let name;
+    const clean = src.replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+    if (i === state.groupCol) name = "KEY";
+    else if (clean && clean.length <= 10 && /^[A-Za-z]/.test(clean) && /^[\x20-\x7E]+$/.test(src)) name = clean.toUpperCase();
+    else if (allNum) name = "VAL" + (++valIdx);
+    else name = (textIdx++ === 0) ? "NAME" : ("TXT" + (textIdx));
+    let out2 = name.slice(0, 10), k = 1;
+    while (used.has(out2)){ const suf = String(k++); out2 = name.slice(0, 10 - suf.length) + suf; }
+    used.add(out2);
+    out.push({ source: src, col: i, name: out2, type: allNum ? "N" : "C",
+               len: allNum ? Math.min(24, Math.max(w + 1, 6)) : Math.min(254, Math.max(w, 8)), dec: 0 });
+  });
+  return out;
+}
+
+function chooseGeom(kind){
+  geomPicked = kind;
+  return useSheets(state.meta || {});
+}
+
+function renderGeomAsk(){
+  const rep = document.getElementById("result");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>اختار نوع الشكل</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
+    <p class="lead">الصفوف مجمّعة بكود: تحوّلها مضلعات ولا خطوط؟</p>
+    <div class="swap">
+      <button class="zoneBtn geomBtn" data-geom="poly">مضلعات</button>
+      <button class="zoneBtn geomBtn" data-geom="line">خطوط</button>
+    </div>
+  </section>
+`;
+  setStatus(state.fileName || "—", 0, "اختار النوع");
+}
+
+function renderFeatures(){
+  const rep = document.getElementById("result");
+  const { records, bad } = featureRecords();
+  const kind = state.geom === "poly" ? "مضلع" : "خط";
+  const kinds = state.geom === "poly" ? "مضلعات" : "خطوط";
+  const badRows = bad.slice(0, 8).map(b => `<p class="skip-n">${esc(b.key)}: ${esc(b.reason)}</p>`).join("");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>${records.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
+    <p class="lead">${records.length ? `قرأ ${ar(records.length)} ${kind}` : "مفيش مجموعات صالحة في الملف"}${bad.length ? ` · تجاهل ${ar(bad.length)} مجموعة` : ""}</p>
+    <div class="srs">
+      <span class="srs-k">الإسقاط</span>
+      <span class="srs-v">WGS 1984 · EPSG:4326</span>
+      <span class="srs-n">${state.mode === "utm" ? `المصدر <span class="lat">UTM ${state.zone}N</span> اتحوّل لدرجات` : "المصدر بالدرجات"}</span>
+    </div>
+    ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
+    ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}
+    <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
+  </section>
+`;
+  const b = document.getElementById("geomBtn");
+  if (b) b.onclick = exportGeom;
+  setStatus(state.fileName || "—", records.length, kind);
+}
+
+function exportGeom(){
+  const base = (state.fileName||"shapes").replace(/\.[^.]+$/,"").replace(/[^\x20-\x7E]/g,"_") || "shapes";
+  const { records } = featureRecords();
+  const shapeType = state.geom === "poly" ? 5 : 3;
+  const { shp, shx } = buildShpGeom(records, shapeType);
+  const rows = records.map(r => {
+    const o = {};
+    for (const f of state.fields) o[f.name] = r.row[f.col];
+    return o;
+  });
+  const dbf = buildDbf(state.fields, rows);
+  const enc = new TextEncoder();
+  const blob = makeZip([
+    [base + ".shp", shp],
+    [base + ".shx", shx],
+    [base + ".dbf", dbf],
+    [base + ".prj", enc.encode(WGS84_WKT)],
+    [base + ".cpg", enc.encode("UTF-8")]
+  ]);
+  download(blob, base + "_shp.zip");
+}
+
 function exportShp(){
   const base = (state.fileName||"points").replace(/\.[^.]+$/,"").replace(/[^\x20-\x7E]/g,"_") || "points";
   const rows = state.points.map(p => {
@@ -1682,6 +1926,34 @@ async function useSheets(meta){
       const z = parseInt(zHint[1], 10);
       if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
     }
+    /* صفوف مجمّعة بكود + إحداثيات = مضلعات أو خطوط */
+    const gCol = findGroupCol(headers, body,
+      det.mode === "utm" ? det.east : det.lon,
+      det.mode === "utm" ? det.north : det.lat);
+    if (gCol >= 0){
+      state.groupCol = gCol;
+      const { groups, skipped: gskipped } = buildFeatures();
+      state.features = Array.from(groups.values());
+      state.featureSkipped = gskipped;
+      const allClosed = state.features.length > 0 && state.features.every(g =>
+        g.parts.length === 1 && g.parts[0].length >= 4 && samePt(g.parts[0][0], g.parts[0][g.parts[0].length - 1]));
+      if (!allClosed && geomPicked === null){
+        state.geomAsk = true;
+        state.mode = "geomask";
+        render();
+        return;
+      }
+      state.geom = geomPicked || "poly";
+      state.geomAsk = false;
+      state.fields = featureFields();
+      state.mode = "features";
+      meta.coordPair = state.mode === "utm" ? `UTM ${state.zone}N` : "درجات";
+      meta.rowsRead = body.length;
+      logLine("مجموعات: " + state.features.length);
+      render();
+      document.getElementById("resetBtn").disabled = false;
+      return;
+    }
     buildFields();
     await progReadPoints();
     computePoints();
@@ -1735,6 +2007,8 @@ function wire(){
   input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
   const repEl = document.getElementById("result");
   if (repEl) repEl.addEventListener("click", e => {
+    const gb = e.target && e.target.closest ? e.target.closest("button[data-geom]") : null;
+    if (gb){ chooseGeom(gb.getAttribute("data-geom")).catch(err => renderError(state.fileName || "الملف", err && err.message ? err.message : String(err))); return; }
     const cb = e.target && e.target.closest ? e.target.closest("#cancelBtn") : null;
     if (cb){ cancelFlag = true; cb.disabled = true; cb.textContent = "بيتوقف…"; return; }
     const b = e.target && e.target.closest ? e.target.closest("button[data-sheet]") : null;
@@ -1767,4 +2041,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+                   </html>

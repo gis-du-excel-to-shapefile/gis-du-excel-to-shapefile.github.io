@@ -1425,9 +1425,16 @@ function buildFields(){
     const values = state.rows.map(r => r[i] ?? "");
     const allNum = values.every(v => String(v).trim()==="" || isFinite(Number(String(v).replace(/,/g,""))));
     const enc0 = new TextEncoder();
-    const maxLen = Math.max(1, ...values.map(v => enc0.encode(String(v)).length));
+    let maxLen = 1, dec = 0;
+    for (const v of values){
+      const sv = String(v);
+      const L = enc0.encode(sv).length;
+      if (L > maxLen) maxLen = L;
+      const k = sv.indexOf(".");
+      const d = k < 0 ? 0 : sv.length - k - 1;
+      if (d > dec) dec = d;
+    }
     if (allNum){
-      const dec = Math.max(0, ...values.map(v => { const s = String(v); const k = s.indexOf("."); return k<0?0:s.length-k-1; }));
       const len = Math.min(24, Math.max(maxLen + (dec?1:0), 6));
       return { source: h || ("عمود "+(i+1)), type: "N", len, dec: Math.min(dec, 8), col: i };
     }
@@ -1647,8 +1654,9 @@ function wire(){
   const load = async f => {
     try { await handleFile(f); }
     catch(e){
-      const msg = (e && e.message) ? e.message : String(e);
+      let msg = (e && e.message) ? e.message : String(e);
       if (msg === "CANCELLED"){ renderCancelled(); return; }
+      if (/call stack|out of memory|allocation/i.test(msg)) msg = "الملف أكبر من طاقة المتصفح. جرّب تقسيمه لملفات أصغر.";
       err.textContent = "";
       renderError(f && f.name ? f.name : "الملف", msg);
       setStatus(f && f.name ? f.name : "—", 0, "خطأ");
@@ -1696,4 +1704,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+      </html>

@@ -1156,7 +1156,7 @@ const add = (level, text) => issues.push({ level, text });
     if (open) add("bad", `مضلعات مش مقفولة: ${qty(open,"polygon")}.`);
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
-    for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
+    for (const g of await analyzeGeometry(shp, (i, n) => progCount(`الأشكال: \u2066${fmt(i)} / ${fmt(n)}\u2069`))) add(g.level, g.text);
     add("na", "الفاحص بيبلغ عن التراكب والأشكال الرفيعة، لكنه ما بيفحصش الفراغات بين المضلعات المتجاورة.");
   }
 
@@ -1271,7 +1271,7 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>أول السجلات</h2>
     ${dbf ? `<table><thead><tr>${recFields.map(f => `<th>${esc(f.name)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table>${hexLine}${recMore}
-      <p class="hint">أول ${qty(Math.min(12, dbf.rows.length),"record")} من ${fmt(dbf.numRecords)}.</p>` : ""}
+      <p class="hint">السجلات المعروضة: ${fmt(Math.min(12, dbf.rows.length))}. إجمالي سجلات الجدول: ${fmt(dbf.numRecords)}.</p>` : ""}
   </section>
 
   <section class="card">
@@ -1307,6 +1307,7 @@ function keepButtons(){
 }
 function renderProgress(name, text){
   keepButtons();
+  document.getElementById("printBtn").disabled = true;
   const rep = document.getElementById("report");
   rep.innerHTML = `
   <section class="card">
@@ -1330,6 +1331,9 @@ function progWarn(text){ const el = document.getElementById("progWarn"); if (el)
 let cancelFlag = false;
 function checkCancel(){ if (cancelFlag) throw new Error("CANCELLED"); }
 function renderCancelled(name){
+  keepButtons();
+  document.getElementById("printBtn").disabled = true;
+  document.getElementById("resetBtn").disabled = false;
   const rep = document.getElementById("report");
   rep.innerHTML = `
   <section class="card">
@@ -1529,7 +1533,7 @@ async function readLayer(files, shpKey){
   try { shp = parseShp(shpBuffer); }
   catch (e){ throw new Error("ملف ⁦.shp⁩ مقصوص أو تالف: مقدرتش أقرأ السجلات كاملة. أعد تصدير الملف من ArcGIS أو من هنا."); }
   progCount(qty(shp.features.length,"shape"));
-  if (shp.features.length > 20000) progWarn(`الحزمة فيها ${fmt(shp.features.length)} شكل، والفحص ممكن ياخد وقت. سيب الصفحة مفتوحة.`);
+  if (shp.features.length > 20000) progWarn(`الفحص ممكن ياخد وقت. سيب الصفحة مفتوحة لحد ما يخلص.`);
   checkCancel();
   progStep("قراءة جدول الصفات"); await tick();
   let dbf = null;

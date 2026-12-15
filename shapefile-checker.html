@@ -787,8 +787,10 @@ async function analyzeGeometry(shp, onProgress){
     await pause(i);
     const rings = feats[i].rings || [];
     if (!rings.length) continue;
-    let sig = feats[i].shapeType + "|" + rings.length;
-    for (const r of rings){ sig += "|" + r.length + ":" + r[0][0].toFixed(6) + "," + r[0][1].toFixed(6); }
+    const verts = [];
+    for (const r of rings){ for (const pt of r) verts.push(pt[0].toFixed(6) + "," + pt[1].toFixed(6)); }
+    verts.sort();
+    const sig = feats[i].shapeType + "|" + rings.length + "|" + verts.join(";");
     if (seen.has(sig)) dup++; else seen.set(sig, i);
   }
   if (dup) out.push({ level: "warn", text: `${fmt(dup)} شكل مكرر بنفس الإحداثيات بالظبط.` });
@@ -827,6 +829,14 @@ async function analyzeGeometry(shp, onProgress){
         checked.add(key);
         const A = items[a].rings[0], B = items[b].rings[0];
         let hit = false;
+        /* المركز جوه التاني: بيمسك الحالتين المتراكبتين بالظبط */
+        const centroid = (r) => {
+          let sx = 0, sy = 0, n = 0;
+          for (let k = 0; k < r.length - 1; k++){ sx += r[k][0]; sy += r[k][1]; n++; }
+          return n ? [sx / n, sy / n] : null;
+        };
+        const ca = centroid(A), cb = centroid(B);
+        if (ca && cb && (pointInRing(ca, B) || pointInRing(cb, A))) hit = true;
         for (let k = 0; k < A.length - 1 && !hit; k += Math.max(1, Math.floor(A.length / 40)))
           if (pointInRing(A[k], B)) hit = true;
         for (let k = 0; k < B.length - 1 && !hit; k += Math.max(1, Math.floor(B.length / 40)))
@@ -1178,6 +1188,212 @@ function renderError(name, msg){
 `;
 }
 
+
+/* ---------- التصليح ---------- */
+function crc32(bytes){
+  let c, table = crc32.table;
+  if (!table){
+    table = crc32.table = new Int32Array(256);
+    for (let n=0;n<256;n++){ c=n; for (let k=0;k<8;k++) c = (c&1) ? (0xEDB88320 ^ (c>>>1)) : (c>>>1); table[n]=c; }
+  }
+  let crc = -1;
+  for (let i=0;i<bytes.length;i++) crc = (crc>>>8) ^ table[(crc ^ bytes[i]) & 0xFF];
+  return (crc ^ -1) >>> 0;
+}
+function makeZip(entries){
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const [name, data] of entries){
+    const nb = enc.encode(name);
+    const crc = crc32(data);
+    const lh = new Uint8Array(30 + nb.length), dv = new DataView(lh.buffer);
+    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0, true);
+    dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nb.length, true);
+    lh.set(nb, 30);
+    parts.push(lh, data);
+    const cd = new Uint8Array(46 + nb.length), cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true);
+    cd.set(nb, 46);
+    central.push(cd);
+    offset += lh.length + data.length;
+  }
+  const cdSize = central.reduce((s,c)=>s+c.length,0);
+  const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+  const all = new Uint8Array(offset + cdSize + 22);
+  let o = 0;
+  for (const p of [...parts, ...central, eocd]){ all.set(p, o); o += p.length; }
+  return all;
+}
+
+/* بند التصليح: كل تغيير بيتسجل برقم السجل وباللي اتغيّر بالظبط */
+function planFixes(shp){
+  const type = shp.shapeType;
+  const out = [];
+  if (type !== 1 && type !== 3 && type !== 5) return out;
+  shp.features.forEach((f, idx) => {
+    const rec = idx + 1, ch = [];
+    if (type === 5){
+      (f.rings || []).forEach((r, ri) => {
+        if (!r || r.length < 3) return;
+        let dup = 0;
+        for (let k = 1; k < r.length; k++) if (r[k][0] === r[k-1][0] && r[k][1] === r[k-1][1]) dup++;
+        if (dup) ch.push(`شال ${fmt(dup)} نقطة مكرّرة متتالية (مقطع بطول صفر)`);
+        const a = r[0], b = r[r.length-1];
+        if (a[0] !== b[0] || a[1] !== b[1]) ch.push("قفل الحلقة (حط أول نقطة في الآخر)");
+        if (ringArea(r) > 0) ch.push("عكس اتجاه الحلقة لمع عقارب الساعة");
+      });
+    }
+    if (type === 3){
+      (f.rings || []).forEach((r) => {
+        if (!r || r.length < 2) return;
+        let dup = 0;
+        for (let k = 1; k < r.length; k++) if (r[k][0] === r[k-1][0] && r[k][1] === r[k-1][1]) dup++;
+        if (dup) ch.push(`شال ${fmt(dup)} نقطة مكرّرة متتالية (مقطع بطول صفر)`);
+      });
+    }
+    if (ch.length) out.push({ rec, changes: ch });
+  });
+  return out;
+}
+
+function fixGeometry(shp){
+  const type = shp.shapeType;
+  const feats = shp.features.map((f) => {
+    if (type === 1) return { shapeType: 1, points: f.points.map(p => [p[0], p[1]]) };
+    const rings = (f.rings || []).map(r => {
+      if (!r || !r.length) return [];
+      const out = [[r[0][0], r[0][1]]];
+      for (let k = 1; k < r.length; k++){
+        const q = out[out.length-1];
+        if (r[k][0] === q[0] && r[k][1] === q[1]) continue;
+        out.push([r[k][0], r[k][1]]);
+      }
+      if (type === 5){
+        if (out.length >= 3){
+          const a = out[0], b = out[out.length-1];
+          if (a[0] !== b[0] || a[1] !== b[1]) out.push([a[0], a[1]]);
+        }
+        if (ringArea(out) > 0) out.reverse();
+      }
+      return out;
+    }).filter(r => r.length >= (type === 5 ? 4 : 2));
+    return { shapeType: type, rings };
+  });
+  return feats;
+}
+
+function writeShpFile(feats, type){
+  const recs = [];
+  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
+  for (const f of feats){
+    let body;
+    if (type === 1){
+      const p = (f.points && f.points[0]) || [0, 0];
+      body = new Uint8Array(20);
+      const bv = new DataView(body.buffer);
+      bv.setInt32(0, 1, true); bv.setFloat64(4, p[0], true); bv.setFloat64(12, p[1], true);
+      xmin = Math.min(xmin, p[0]); xmax = Math.max(xmax, p[0]);
+      ymin = Math.min(ymin, p[1]); ymax = Math.max(ymax, p[1]);
+    } else {
+      const parts = f.rings || [];
+      const all = [];
+      const partIdx = [];
+      for (const r of parts){ partIdx.push(all.length); for (const pt of r) all.push(pt); }
+      for (const pt of all){
+        xmin = Math.min(xmin, pt[0]); xmax = Math.max(xmax, pt[0]);
+        ymin = Math.min(ymin, pt[1]); ymax = Math.max(ymax, pt[1]);
+      }
+      const nP = all.length, nR = parts.length;
+      body = new Uint8Array(44 + 4 * nR + 16 * nP);
+      const bv = new DataView(body.buffer);
+      let o = 0;
+      bv.setInt32(o, type, true); o += 4;
+      const bx = (arr) => { bv.setFloat64(o, arr, true); o += 8; };
+      bx(xmin === Infinity ? 0 : xmin); bx(ymin === Infinity ? 0 : ymin);
+      bx(xmax === -Infinity ? 0 : xmax); bx(ymax === -Infinity ? 0 : ymax);
+      bv.setInt32(o, nR, true); o += 4;
+      bv.setInt32(o, nP, true); o += 4;
+      for (const pi of partIdx){ bv.setInt32(o, pi, true); o += 4; }
+      for (const pt of all){ bv.setFloat64(o, pt[0], true); o += 8; bv.setFloat64(o, pt[1], true); o += 8; }
+    }
+    recs.push(body);
+  }
+  const total = 100 + recs.reduce((s, b) => s + 8 + b.length, 0);
+  const shp = new Uint8Array(total), shx = new Uint8Array(100 + 8 * recs.length);
+  const sv = new DataView(shp.buffer), xv = new DataView(shx.buffer);
+  const head = (dv) => {
+    dv.setInt32(0, 9994, false);
+    for (let i = 1; i <= 5; i++) dv.setInt32(i * 4, 0, false);
+    dv.setInt32(28, 1000, true);
+    dv.setInt32(32, type, true);
+    const f = (v) => (isFinite(v) ? v : 0);
+    dv.setFloat64(36, f(xmin), true); dv.setFloat64(44, f(ymin), true);
+    dv.setFloat64(52, f(xmax), true); dv.setFloat64(60, f(ymax), true);
+  };
+  head(sv); head(xv);
+  sv.setInt32(24, total / 2, false); xv.setInt32(24, shx.length / 2, false);
+  let o = 100;
+  recs.forEach((b, i) => {
+    sv.setInt32(o, i + 1, false); sv.setInt32(o + 4, b.length / 2, false);
+    shp.set(b, o + 8);
+    xv.setInt32(100 + 8 * i, o / 2, false);
+    xv.setInt32(104 + 8 * i, b.length / 2, false);
+    o += 8 + b.length;
+  });
+  return { shp, shx };
+}
+
+let lastState = null;
+function fixCardHTML(plan){
+  const rows = plan.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("");
+  return `<section class="card" id="fixCard">
+  <h2>تصليح الأخطاء اللي تتصلح</h2>
+  <p class="lead">${fmt(plan.length)} سجل فيهم حاجات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁨.prj⁩ و⁨.cpg⁩ بتفضل زي ما هي بالبايت.</p>
+  <ul class="fixlist">${rows}</ul>
+  <div class="row"><button id="fixBtn" class="primary">صلّح ونزّل الحزمة</button></div>
+  <p class="prog-step" id="fixMsg"></p>
+</section>`;
+}
+async function runFix(){
+  const st = lastState;
+  if (!st) return;
+  const btn = document.getElementById("fixBtn"), msg = document.getElementById("fixMsg");
+  if (btn){ btn.disabled = true; btn.textContent = "بيصلّح…"; }
+  try {
+    const plan = planFixes(st.shp);
+    const feats = fixGeometry(st.shp);
+    const { shp, shx } = writeShpFile(feats, st.shp.shapeType);
+    const shpKey = Object.keys(st.files).find(n => n.toLowerCase().endsWith(".shp"));
+    const base = shpKey.replace(/\.shp$/i, "");
+    const entries = [];
+    for (const [name, data] of Object.entries(st.files)){
+      const low = name.toLowerCase();
+      if (low === shpKey.toLowerCase()) entries.push([name, shp]);
+      else if (low === (base + ".shx").toLowerCase()) entries.push([name, shx]);
+      else entries.push([name, data]);
+    }
+    if (!entries.some(([n]) => n.toLowerCase() === (base + ".shx").toLowerCase())) entries.push([base + ".shx", shx]);
+    const zip = makeZip(entries);
+    const fixedName = "مصلّح_" + st.zipName.replace(/\.zip$/i, "") + ".zip";
+    const blob = new Blob([zip], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    window.__fixLog = plan;
+    window.__fixName = fixedName;
+    if (msg) msg.innerHTML = `اتصلّح ${fmt(plan.length)} سجل. <a class="dl" href="${url}" download="${esc(fixedName)}">نزّل الحزمة المصلّحة</a> — وفوقيها التقرير الجديد للفحص بعد التصليح.`;
+    await handleZip(zip.buffer.slice(0), fixedName);
+  } catch (e){
+    if (msg) msg.textContent = "التصليح مقدرش يخلص: " + (e && e.message ? e.message : String(e));
+    if (btn){ btn.disabled = false; btn.textContent = "صلّح ونزّل الحزمة"; }
+  }
+}
+
 /* ---------- التشغيل ---------- */
 async function handleZip(buffer, name){
   const err = document.getElementById("err");
@@ -1206,7 +1422,22 @@ async function handleZip(buffer, name){
   if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
   progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
+  lastState = { zipName: name, files, shp, dbf, prj, shpName };
   await renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
+  if (window.__fixLog){
+    const log = window.__fixLog, fname = window.__fixName;
+    window.__fixLog = null;
+    const rep = document.getElementById("report");
+    if (rep) rep.insertAdjacentHTML("afterbegin", `<section class="card"><h2>التقرير بعد التصليح</h2><p class="lead">ده فحص الحزمة المصلّحة <bdi>${esc(fname)}</bdi>، وفي الآخر قايمة اللي اتغيّر فيها بالظبط.</p><ul class="fixlist">${log.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("")}</ul></section>`);
+  } else {
+    const plan = planFixes(shp);
+    const rep = document.getElementById("report");
+    if (plan.length && rep){
+      rep.insertAdjacentHTML("beforeend", fixCardHTML(plan));
+      const fb = document.getElementById("fixBtn");
+      if (fb) fb.addEventListener("click", runFix);
+    }
+  }
   const pb = document.getElementById("printBtn"), rb = document.getElementById("resetBtn");
   if (pb) pb.disabled = false;
   if (rb) rb.disabled = false;

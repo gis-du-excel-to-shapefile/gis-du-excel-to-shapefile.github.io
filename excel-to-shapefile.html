@@ -512,9 +512,10 @@ function parseXlsx(files){
 /* كل الأوراق: كل صف زي ما هو (بما فيه صفوف العنوان والفراغ) */
 function rowsFromSheetXml(xml, shared){
   const doc = new DOMParser().parseFromString(xml, "application/xml");
-  const rows = [];
-  let width = 0;
+  const slots = [];
+  let width = 0, maxIdx = 0;
   for (const rowEl of doc.getElementsByTagName("row")){
+    const rowNum = parseInt(rowEl.getAttribute("r") || "0", 10);
     const cells = [];
     for (const c of rowEl.getElementsByTagName("c")){
       const ref = c.getAttribute("r") || "";
@@ -540,8 +541,12 @@ function rowsFromSheetXml(xml, shared){
     const clean = [];
     for (let i=0;i<cells.length;i++) clean.push(cells[i] === undefined ? "" : cells[i]);
     if (clean.length > width) width = clean.length;
-    rows.push(clean);
+    const slot = rowNum > 0 ? rowNum - 1 : slots.length;
+    slots[slot] = clean;
+    if (slot + 1 > maxIdx) maxIdx = slot + 1;
   }
+  const rows = [];
+  for (let i = 0; i < maxIdx; i++) rows.push(slots[i] || []);
   for (const r of rows) while (r.length < width) r.push("");
   return rows;
 }
@@ -1544,4 +1549,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

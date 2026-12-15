@@ -63,6 +63,9 @@
   .issues .ok{color:var(--ok)}
   footer{color:var(--muted);font-size:12.5px;text-align:center;padding:18px}
   #err{color:var(--bad)}
+  .dlbtn{display:inline-block;padding:7px 14px;border-radius:7px;background:var(--accent);color:#fff;text-decoration:none;font:inherit}
+  .fixlist{margin:8px 0 0;padding-inline-start:20px;font-size:14px}
+  .fixlist li{margin:3px 0}
   @media print{
     @page{size:A4;margin:16mm 14mm}
     header .by, .bar, .drop, .tbl-scroll, footer .noprint, #printBtn, .legend{display:none !important}
@@ -1386,7 +1389,7 @@ async function runFix(){
     const url = URL.createObjectURL(blob);
     window.__fixLog = plan;
     window.__fixName = fixedName;
-    if (msg) msg.innerHTML = `اتصلّح ${fmt(plan.length)} سجل. <a class="dl" href="${url}" download="${esc(fixedName)}">نزّل الحزمة المصلّحة</a> — وفوقيها التقرير الجديد للفحص بعد التصليح.`;
+    window.__fixUrl = url;
     await handleZip(zip.buffer.slice(0), fixedName);
   } catch (e){
     if (msg) msg.textContent = "التصليح مقدرش يخلص: " + (e && e.message ? e.message : String(e));
@@ -1428,7 +1431,8 @@ async function handleZip(buffer, name){
     const log = window.__fixLog, fname = window.__fixName;
     window.__fixLog = null;
     const rep = document.getElementById("report");
-    if (rep) rep.insertAdjacentHTML("afterbegin", `<section class="card"><h2>التقرير بعد التصليح</h2><p class="lead">ده فحص الحزمة المصلّحة <bdi>${esc(fname)}</bdi>، وفي الآخر قايمة اللي اتغيّر فيها بالظبط.</p><ul class="fixlist">${log.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("")}</ul></section>`);
+    const dlUrl = window.__fixUrl; window.__fixUrl = null;
+    if (rep) rep.insertAdjacentHTML("afterbegin", `<section class="card"><h2>التقرير بعد التصليح</h2><p class="lead">ده فحص الحزمة المصلّحة <bdi>${esc(fname)}</bdi>، وفي الآخر قايمة اللي اتغيّر فيها بالظبط.</p><div class="row"><a class="dlbtn" href="${dlUrl || "#"}" download="${esc(fname)}">نزّل الحزمة المصلّحة</a></div><ul class="fixlist">${log.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("")}</ul></section>`);
   } else {
     const plan = planFixes(shp);
     const rep = document.getElementById("report");
@@ -1484,4 +1488,4 @@ function wire(){
 wire();
 </script>
 </body>
-      </html>
+  </html>

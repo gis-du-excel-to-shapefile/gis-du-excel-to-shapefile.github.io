@@ -1078,7 +1078,7 @@ const add = (level, text) => issues.push({ level, text });
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
-    add("na", "فحص الفراغات بين المضلعات المتجاورة مش متاح في المتصفح؛ الأداة بتقول التراكب والأشكال الرفيعة.");
+    add("na", "الفراغات بين المضلعات المتجاورة مش بتتفحص في المتصفح؛ الأداة بتقول التراكب والأشكال الرفيعة.");
   }
 
   const counts2 = {};
@@ -1586,4 +1586,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

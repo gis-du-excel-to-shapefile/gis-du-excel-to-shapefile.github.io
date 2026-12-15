@@ -869,17 +869,27 @@ function pickZone(rows, eCol, nCol){
     .map(r => [Number(String(r[eCol] ?? "").replace(/,/g,"")), Number(String(r[nCol] ?? "").replace(/,/g,""))])
     .filter(([e,n]) => isFinite(e) && isFinite(n) && e >= 100000 && e <= 1000000 && n >= 0 && n <= 10000000);
   if (!v.length) return { zone: 36, outside: true, ask: null };
-  const ZONES = [36, 35, 37, 34];
+  /* نطاقات مصر والعالم العربي بس (29N لـ 40N) - مفيش قايمة عالمية */
+  const ZONES = [29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+  /* حدود تقريبية للعالم العربي، بتُستخدم لما النقاط تطلع برّه مصر */
+  const inArab = (lon, lat) => lon >= 15 && lon <= 60 && lat >= 12 && lat <= 38;
   /* على الأرض: 80% من النقاط جوه مصر على الأقل، لأن حدود الخريطة تقريبية والسواحل
      ممكن تقع بره الحد شوية، فبنسمح بهامش بدل ما نستبعد النطاق الصح */
-  const onLand = z => {
+  const share = (z, test) => {
     let ok = 0;
-    for (const [e,n] of v){ const ll = utmToLatLon(e, n, z, false); if (inEgypt(ll.lon, ll.lat)) ok++; }
-    return ok / v.length >= 0.8;
+    for (const [e,n] of v){ const ll = utmToLatLon(e, n, z, false); if (test(ll.lon, ll.lat)) ok++; }
+    return ok / v.length;
   };
-  const qual = ZONES.filter(onLand);
-  if (!qual.length) return { zone: 36, outside: true, ask: null };
-  if (qual.length === 1) return { zone: qual[0], outside: false, ask: null };
+  const onLand = z => share(z, inEgypt) >= 0.8;
+  let qual = ZONES.filter(onLand);
+  let outsideEgypt = false;
+  if (!qual.length){
+    /* مش على أرض مصر: يمكن بيانات عربية - بنجرّب حدود العالم العربي */
+    qual = ZONES.filter(z => share(z, inArab) >= 0.8);
+    outsideEgypt = true;
+  }
+  if (!qual.length) return { zone: 36, outside: true, ask: [36, 35] };
+  if (qual.length === 1) return { zone: qual[0], outside: outsideEgypt, ask: null };
   /* أكتر من نطاق على أرض مصر: نميّز بكثافة العمران حوالين النقاط */
   const score = z => v.reduce((sum, [e,n]) => {
     const ll = utmToLatLon(e, n, z, false);
@@ -891,7 +901,7 @@ function pickZone(rows, eCol, nCol){
     return { zone: zonePicked, outside: false, ask: null };
   /* أكتر من نطاق محتمل: مش بنختار لوحدنا، بنسأل في سطر واحد
      (والزرار الأرجح بيجي الأول حسب كثافة العمران) */
-  return { zone: ranked[0].z, outside: false, ask: ranked.slice(0, 2).map(r => r.z) };
+  return { zone: ranked[0].z, outside: outsideEgypt, ask: ranked.slice(0, 2).map(r => r.z) };
 }
 
 /* ============ كتابة Shapefile ============ */

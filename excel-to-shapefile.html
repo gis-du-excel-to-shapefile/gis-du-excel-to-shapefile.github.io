@@ -348,7 +348,7 @@
     <p class="howto-t">الربط في <span class="lat">ArcGIS Pro</span>:</p>
     <ol>
       <li>أضف الطبقة وجدول الـ<span class="lat">DBF</span> إلى الخريطة من <span class="lat">Add Data</span> (الـ<span class="lat">DBF</span> هو الجدول اللي جوه الـ<span class="lat">ZIP</span> اللي نزّلته)، وبعدين اضغط بالزر الأيمن على الطبقة واختر <span class="lat">Joins and Relates</span> ثم <span class="lat">Add Join</span>.</li>
-      <li>في <span class="lat">Input Table</span> اختر الطبقة، وفي <span class="lat">Input Join Field</span> اختر العمود اللي فيه الأسماء أو الأرقام، وفي <span class="lat">Join Table</span> اختر جدول الـ<span class="lat">DBF</span>، وفي <span class="lat">Join Table Field</span> اختر العمود المطابق ليه.</li>
+      <li>في <span class="lat">Input Table</span> اختر الطبقة، وفي <span class="lat">Input Join Field</span> اختر العمود اللي فيه الأسماء أو الأرقام، وفي <span class="lat">Join Table</span> اختر جدول الـ<span class="lat">DBF</span>، وفي <span class="lat">Join Table Field</span> اختر العمود المطابق ليه. لازم الحقلين يكونوا نفس النوع والقيم متطابقة، وإلا الربط بيرجع قيم فاضية.</li>
       <li>عشان الربط يبقى دائم: اضغط بالزر الأيمن على الطبقة واختر <span class="lat">Data</span> ثم <span class="lat">Export Features</span>، وسمّي الطبقة الجديدة.</li>
     </ol>
   </div>
@@ -1098,7 +1098,8 @@ function drawMap(canvas, pts, opts){
 /* ============ الحالة والتقرير ============ */
 const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
                 mode: "latlon", zone: 36, south: false, zoneOutside: false, axis: "ok",
-                ask: null, sheets: [], labelCol: -1, radius: 4, meta: {}, log: [] };
+                ask: null, sheets: [], labelCol: -1, radius: 4, meta: {}, log: [],
+                sheetAsk: null, sheetUsed: null };
 
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
@@ -1261,6 +1262,21 @@ function renderError(name, msg){
 `;
 }
 
+function renderSheetAsk(){
+  const rep = document.getElementById("result");
+  const list = state.sheetAsk || [];
+  const btns = list.map(x => `<button class="zoneBtn sheetBtn" data-sheet="${x.idx}">${esc(x.name)}</button>`).join("");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>اختار الورقة</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
+    <p class="lead">الإحداثيات موجودة في أكتر من ورقة: اختار الورقة اللي تتحوّل.</p>
+    <div class="swap">${btns}</div>
+  </section>
+`;
+  setStatus(state.fileName || "—", 0, "اختار الورقة");
+}
+
 function renderTables(){
   const rep = document.getElementById("result");
   const names = state.sheets.map(s => esc(s.name)).join(" · ");
@@ -1280,6 +1296,7 @@ function renderTables(){
 }
 
 function render(){
+  if (state.mode === "sheetask"){ renderSheetAsk(); return; }
   if (state.mode === "table"){ renderTables(); return; }
   const rep = document.getElementById("result");
   const { points, skipped, mode } = state;
@@ -1292,7 +1309,7 @@ function render(){
   rep.innerHTML = `
   <section class="card">
     <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
-    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
     <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
@@ -1305,6 +1322,7 @@ function render(){
       ? askBlock()
       : `<div class="row"><button id="shpBtn" class="primary big"${points.length ? "" : " disabled"}>حمّل Shapefile</button></div>
     <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
+    ${state.fields.some(f => /[^\x00-\x7F]/.test(String(f.source || ""))) ? `<p class="hint">أسماء الأعمدة العربية بتطلع NAME / TXT2 لأن Shapefile مش بيقبل حروف غير إنجليزية في أسماء الحقول، والقيم بتفضل عربي.</p>` : ""}
     <div id="mapWrap"><canvas id="map" width="900" height="470"></canvas></div>`}
   </section>
 `;
@@ -1481,23 +1499,91 @@ async function handleFile(file){
   sheets = sheets.filter(s => s.rows && s.rows.length);
   if (!sheets.length) throw new Error("الملف مفيهوش صفوف.");
   state.sheets = sheets;
-  const rows = sheets[0].rows;
-  logLine("صفوف مقروءة: " + rows.length);
-  const headers = (rows[0] || []).map((h,i) => String(h||"").trim() || ("عمود "+(i+1)));
-  const body = rows.slice(1);
-  state.headers = headers;
-  state.rows = body;
-  state.labelCol = -1; state.radius = 4;
-  const det = detectAll(headers, body);
+  await useSheets(meta);
+  document.getElementById("resetBtn").disabled = false;
+}
+
+/* ============ اختيار الورقة وصف العناوين ============ */
+let sheetPicked = null;   /* الورقة اللي المستخدم اختارها في الجلسة دي */
+
+function looksHeader(r){
+  const cells = (r || []).filter(v => String(v).trim() !== "");
+  if (cells.length < 2) return false;
+  const texty = cells.filter(v => !isFinite(Number(String(v).replace(/,/g,"")))).length;
+  return texty * 2 >= cells.length;
+}
+
+/* صف العناوين مش لازم يكون أول صف: فوقه ساعات عنوان أو سطر فاضي */
+function findHeaderRow(rows){
+  const lim = Math.min(rows.length - 1, 15);
+  for (let i = 0; i < lim; i++){
+    if (!looksHeader(rows[i])) continue;
+    const hdrs = (rows[i] || []).map((v,j) => String(v||"").trim() || ("عمود "+(j+1)));
+    if (detectAll(hdrs, rows.slice(i+1)).mode !== "none") return i;
+  }
+  for (let i = 0; i < Math.min(rows.length, 15); i++) if (looksHeader(rows[i])) return i;
+  return 0;
+}
+
+/* هل الأرقام دي فعلًا إحداثيات؟ بنشترط إنها تقع في نطاق مصر، عشان جداول فيها أرقام
+   عادية (مساحات، أعداد) ما تتفسّرش غلط على إنها إحداثيات */
+function coordsPlausible(det, body){
+  if (det.mode === "utm") return !det.zoneOutside;
+  if (det.mode === "latlon"){
+    let ok = 0, tot = 0;
+    for (const r of body.slice(0, 300)){
+      const lon = Number(String(r[det.lon] ?? "").replace(/,/g,""));
+      const lat = Number(String(r[det.lat] ?? "").replace(/,/g,""));
+      if (!isFinite(lon) || !isFinite(lat)) continue;
+      tot++;
+      if (lon >= 24 && lon <= 37 && lat >= 22 && lat <= 32) ok++;
+    }
+    return tot > 0 && ok / tot >= 0.8;
+  }
+  return false;
+}
+
+function sheetInfo(sh, idx){
+  const h = findHeaderRow(sh.rows);
+  const headers = (sh.rows[h] || []).map((v,i) => String(v||"").trim() || ("عمود "+(i+1)));
+  const body = sh.rows.slice(h+1);
+  return { idx, name: sh.name, h, headers, body, det: detectAll(headers, body) };
+}
+
+/* كل ورقة بتتفحص لوحدها: لو ورقة واحدة فيها إحداثيات نستخدمها، ولو أكتر من واحدة بنسأل */
+async function useSheets(meta){
+  state.meta = meta;
+  const infos = state.sheets.map((sh, i) => sheetInfo(sh, i));
+  const anyMode = infos.filter(f => f.det.mode !== "none");
+  let cand = anyMode.filter(f => coordsPlausible(f.det, f.body));
+  if (!cand.length && infos.length === 1) cand = anyMode;
+  let pick = null;
+  if (cand.length === 1) pick = cand[0];
+  else if (cand.length > 1){
+    pick = (sheetPicked !== null) ? (cand.find(f => f.idx === sheetPicked) || null) : null;
+    if (!pick){
+      state.sheetAsk = cand.map(f => ({ idx: f.idx, name: f.name }));
+      state.mode = "sheetask";
+      state.points = []; state.skipped = []; state.ask = null;
+      render();
+      return;
+    }
+  }
+  state.sheetAsk = null;
   let coords = false;
-  if (det.mode !== "none"){
+  if (pick){
+    const { headers, body, det } = pick;
+    state.headers = headers; state.rows = body;
+    state.labelCol = -1; state.radius = 4;
+    state.sheetUsed = pick.name;
+    logLine("صفوف مقروءة: " + body.length);
     state.mode = det.mode;
     state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
     state.axis = det.axis || "ok";
     state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
     state.ask = det.ask || null;
     /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
-    const zHint = (String(file.name) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
+    const zHint = (String(state.fileName) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
     if (det.mode === "utm" && zHint){
       const z = parseInt(zHint[1], 10);
       if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
@@ -1510,14 +1596,20 @@ async function handleFile(file){
       ? `E ${headers[state.east]} / N ${headers[state.north]} (UTM ${state.zone}${state.south?"S":"N"})`
       : `${headers[state.lon]} / ${headers[state.lat]}`;
     meta.epsg = state.mode === "utm" ? `4326 من ${state.zone}${state.south?"S":"N"}` : "4326";
+    meta.rowsRead = body.length;
+  } else {
+    const first = infos[0];
+    state.sheetUsed = state.sheets.length === 1 ? state.sheets[0].name : null;
+    state.headers = first.headers; state.rows = first.body;
+    meta.rowsRead = first.body.length;
   }
   if (!coords){
     state.mode = "table";
+    state.ask = null;
     await progReadSheets();
-    state.points = []; state.skipped = []; state.ask = null;
+    state.points = []; state.skipped = [];
     logLine("مفيش إحداثيات: تحويل الجداول");
   }
-  meta.rowsRead = body.length;
   state.meta = meta;
   if (coords) logLine("نقاط صالحة: " + state.points.length + " ومستبعدة: " + state.skipped.length);
   render();
@@ -1545,6 +1637,13 @@ function wire(){
   });
   drop.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" ") input.click(); });
   input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
+  const repEl = document.getElementById("result");
+  if (repEl) repEl.addEventListener("click", e => {
+    const b = e.target && e.target.closest ? e.target.closest("button[data-sheet]") : null;
+    if (!b) return;
+    sheetPicked = parseInt(b.getAttribute("data-sheet"), 10);
+    useSheets(state.meta || {}).catch(err => renderError(state.fileName || "الملف", err && err.message ? err.message : String(err)));
+  });
   ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", e => {
@@ -1570,4 +1669,4 @@ function wire(){
 wire();
 </script>
 </body>
-                                                                                                                                                                                                                                      </html>
+  </html>

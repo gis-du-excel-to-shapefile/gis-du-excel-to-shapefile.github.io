@@ -278,6 +278,13 @@
 .brand .official img.logo-main{height:30px;width:auto}
 .brand .official img.logo-uni{height:30px;width:auto}
 }
+  .prog{display:flex;gap:16px;align-items:flex-start;margin-top:10px;flex-wrap:wrap}
+  .prog-txt{flex:1 1 220px;min-width:0}
+  .prog-count{font-size:15px;color:var(--accent);margin:2px 0 4px;font-variant-numeric:tabular-nums}
+  .pbar{height:2px;background:#e7ecef;border-radius:2px;overflow:hidden;margin:10px 0 0;max-width:300px}
+  .pbar span{display:block;height:100%;width:30%;background:var(--accent);will-change:transform;
+    animation:pbarMove 1.2s ease-in-out infinite}
+  @keyframes pbarMove{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317506b'/%3E%3Cpath d='M16 7l7 4v9l-7 4-7-4v-9z' fill='%23ffffff' opacity='.92'/%3E%3C/svg%3E">
 </head>
@@ -852,10 +859,41 @@ const add = (level, text) => issues.push({ level, text });
   document.getElementById("drawnCount").textContent = fmt(drawn);
 }
 
+/* ---------- حالة القراءة ---------- */
+const tick = () => new Promise(r => setTimeout(r, 0));
+function renderProgress(name, text){
+  const rep = document.getElementById("report");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>تم اختيار الملف</h2>
+    <p class="lead"><bdi>${esc(name)}</bdi></p>
+    <div class="prog">
+      <div class="prog-txt">
+        <p class="prog-count" id="progCount">…</p>
+        <p class="hint" id="progStep">${text}</p>
+        <div class="pbar"><span></span></div>
+      </div>
+    </div>
+  </section>
+`;
+}
+function progStep(text){ const el = document.getElementById("progStep"); if (el) el.textContent = text; }
+function progCount(text){ const el = document.getElementById("progCount"); if (el) el.textContent = text; }
+function renderError(name, msg){
+  const rep = document.getElementById("report");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>الحزمة مش مقروءة</h2>
+    <p class="lead">مقدرتش أفحص <bdi>${esc(name)}</bdi>: ${esc(msg)}</p>
+  </section>
+`;
+}
+
 /* ---------- التشغيل ---------- */
 async function handleZip(buffer, name){
   const err = document.getElementById("err");
   err.textContent = "";
+  progStep("فك ضغط الحزمة"); await tick();
   const files = await unzip(buffer);
   const shpKey = Object.keys(files).find(n => n.toLowerCase().endsWith(".shp"));
   if (!shpKey) throw new Error("لا يوجد ملف ⁨.shp⁩ داخل الحزمة.");
@@ -868,8 +906,13 @@ async function handleZip(buffer, name){
   const shpBuffer = find(".shp").buffer;
   const dbfBuf = find(".dbf");
   const prjBuf = find(".prj");
+  progStep("قراءة الهندسة"); await tick();
   const shp = parseShp(shpBuffer);
+  progCount(fmt(shp.features.length) + " شكل");
+  progStep("قراءة جدول الصفات"); await tick();
   const dbf = dbfBuf ? parseDbf(dbfBuf.buffer) : null;
+  if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
+  progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
   renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
   document.getElementById("printBtn").disabled = false;
@@ -881,11 +924,15 @@ function wire(){
   const input = document.getElementById("file");
   const err = document.getElementById("err");
   const load = async (file) => {
+    renderProgress(file.name, "بيفحص الحزمة…");
+    await new Promise(r => setTimeout(r, 40));
     try {
       const buf = await file.arrayBuffer();
       await handleZip(buf, file.name);
     } catch (e){
-      err.textContent = e.message || String(e);
+      const msg = (e && e.message) ? e.message : String(e);
+      err.textContent = "";
+      renderError(file.name, msg);
     }
   };
   drop.addEventListener("click", () => input.click());

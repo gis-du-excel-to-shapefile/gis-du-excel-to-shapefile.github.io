@@ -315,10 +315,8 @@
   <div class="tbl-scroll">
   <table class="spec-table">
     <tr><th>المدخل</th><td><span class="lat">Excel (.xlsx, .csv)</span></td></tr>
-    <tr><th>الامتدادات</th><td><span class="lat">.shp .shx .dbf .prj .cpg</span></td></tr>
-    <tr><th>الهندسة</th><td><span class="lat">Point</span></td></tr>
-    <tr><th>الإسقاط</th><td><span class="lat">WGS 1984 (EPSG:4326)</span></td></tr>
-    <tr><th>المخرج</th><td><span class="lat">Shapefile</span> في ملف <span class="lat">ZIP</span></td></tr>
+    <tr><th>المخرج</th><td><span class="lat">Shapefile</span> في <span class="lat">ZIP</span> لو فيه إحداثيات، أو جداول <span class="lat">DBF</span> في <span class="lat">ZIP</span> لو مفيش</td></tr>
+    <tr><th>الإسقاط</th><td><span class="lat">WGS 1984 (EPSG:4326)</span> للنقاط</td></tr>
   </table>
   </div>
 
@@ -500,6 +498,147 @@ function parseXlsx(files){
   return { rows: rows.filter(r => r.some(v => String(v).trim() !== "")), sheetName };
 }
 
+/* كل الأوراق: كل صف زي ما هو (بما فيه صفوف العنوان والفراغ) */
+function rowsFromSheetXml(xml, shared){
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const rows = [];
+  let width = 0;
+  for (const rowEl of doc.getElementsByTagName("row")){
+    const cells = [];
+    for (const c of rowEl.getElementsByTagName("c")){
+      const ref = c.getAttribute("r") || "";
+      const colLetters = ref.replace(/[0-9]/g,"");
+      let idx = 0;
+      for (const ch of colLetters) idx = idx*26 + (ch.charCodeAt(0)-64);
+      idx -= 1;
+      const t = c.getAttribute("t");
+      let val = "";
+      if (t === "s"){
+        const v = c.getElementsByTagName("v")[0];
+        val = v ? (shared[parseInt(v.textContent,10)] ?? "") : "";
+      } else if (t === "inlineStr"){
+        val = xmlText(c.getElementsByTagName("is")[0]);
+      } else {
+        const v = c.getElementsByTagName("v")[0];
+        val = v ? v.textContent : "";
+        /* رقم مخزّن بدقة زيادة (زي 8.300000000000001) يترجع لأقصر شكل ليه */
+        if (val && /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(val)) val = String(Number(val));
+      }
+      cells[idx] = val;
+    }
+    const clean = [];
+    for (let i=0;i<cells.length;i++) clean.push(cells[i] === undefined ? "" : cells[i]);
+    if (clean.length > width) width = clean.length;
+    rows.push(clean);
+  }
+  for (const r of rows) while (r.length < width) r.push("");
+  return rows;
+}
+
+function parseXlsxSheets(files){
+  const dec = new TextDecoder("utf-8");
+  const shared = [];
+  const ssKey = Object.keys(files).find(n => /sharedStrings\.xml$/i.test(n));
+  if (ssKey){
+    const doc = new DOMParser().parseFromString(dec.decode(files[ssKey]), "application/xml");
+    for (const si of doc.getElementsByTagName("si")){
+      let str = "";
+      for (const t of si.getElementsByTagName("t")) str += t.textContent;
+      shared.push(str);
+    }
+  }
+  const sheetKeys = Object.keys(files).filter(n => /xl\/worksheets\/sheet\d+\.xml$/i.test(n)).sort();
+  const wbKey = Object.keys(files).find(n => /xl\/workbook\.xml$/i.test(n));
+  const relKey = Object.keys(files).find(n => /xl\/_rels\/workbook\.xml\.rels$/i.test(n));
+  let list = [];
+  if (wbKey && relKey){
+    const wbDoc = new DOMParser().parseFromString(dec.decode(files[wbKey]), "application/xml");
+    const relDoc = new DOMParser().parseFromString(dec.decode(files[relKey]), "application/xml");
+    const rels = {};
+    for (const rel of relDoc.getElementsByTagName("Relationship"))
+      rels[rel.getAttribute("Id")] = String(rel.getAttribute("Target") || "").replace(/^\//, "");
+    let k = 0;
+    for (const sh of wbDoc.getElementsByTagName("sheet")){
+      const nm = sh.getAttribute("name") || ("ورقة " + (k+1));
+      const rid = sh.getAttribute("r:id");
+      let path = rels[rid] ? "xl/" + rels[rid] : null;
+      if (!path || !files[path]) path = sheetKeys[k] || null;
+      k++;
+      if (path && files[path]) list.push({ name: nm, path });
+    }
+  }
+  if (!list.length) list = sheetKeys.map((k,i) => ({ name: "ورقة " + (i+1), path: k }));
+  return list.map(s => ({ name: s.name, rows: rowsFromSheetXml(dec.decode(files[s.path]), shared) }));
+}
+
+/* ============ جداول DBF لملفات ملهاش إحداثيات ============ */
+function safeField(label, i, used){
+  const s = String(label || "").trim();
+  let base = "";
+  if (s && /^[\x20-\x7E]+$/.test(s)){
+    base = s.replace(/[^A-Za-z0-9_]/g,"_").replace(/_+/g,"_").replace(/^_|_$/g,"").toUpperCase();
+  }
+  if (!base || !/^[A-Za-z]/.test(base)) base = "COL" + (i+1);
+  base = base.slice(0, 10);
+  let out = base, k = 1;
+  while (used.has(out)){ const suf = String(k++); out = base.slice(0, 10-suf.length) + suf; }
+  used.add(out);
+  return out;
+}
+
+function buildTable(rows){
+  const enc = new TextEncoder();
+  const ncols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  let hdr = -1;
+  for (let i = 0; i < rows.length; i++){
+    const filled = rows[i].filter(v => String(v).trim() !== "").length;
+    if (filled < ncols) continue;
+    const texty = rows[i].filter(v => String(v).trim() !== "" && !isFinite(Number(String(v).replace(/,/g,"")))).length;
+    if (texty * 2 >= filled){ hdr = i; break; }
+  }
+  const used = new Set();
+  const fields = [];
+  for (let i = 0; i < ncols; i++){
+    let w = 1;
+    for (const r of rows) w = Math.max(w, enc.encode(String(r[i] ?? "")).length);
+    fields.push({ name: safeField(hdr >= 0 ? rows[hdr][i] : "", i, used), type: "C", len: Math.min(254, w), dec: 0, col: i });
+  }
+  const recs = rows.map(r => {
+    const o = {};
+    for (const f of fields) o[f.name] = r[f.col] ?? "";
+    return o;
+  });
+  return { fields, recs };
+}
+
+function toCsv(rows){
+  const cell = v => {
+    const s = String(v ?? "");
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  return rows.map(r => r.map(cell).join(",")).join("\r\n") + "\r\n";
+}
+
+function safeFileName(nm, i){
+  let s = String(nm || "").replace(/[\\\/:*?"<>|]/g, "-").replace(/\s+/g," ").trim();
+  if (!s) s = "ورقة";
+  return (i + 1) + "-" + s.slice(0, 60);
+}
+
+function exportTables(){
+  const base = (state.fileName || "tables").replace(/\.[^.]+$/, "").replace(/[\\\/:*?"<>|]/g, "-") || "tables";
+  const enc = new TextEncoder();
+  const entries = [];
+  state.sheets.forEach((sh, i) => {
+    const t = buildTable(sh.rows);
+    const nm = safeFileName(sh.name, i);
+    entries.push([nm + ".dbf", buildDbf(t.fields, t.recs)]);
+    entries.push([nm + ".cpg", enc.encode("UTF-8")]);
+    entries.push([nm + ".csv", enc.encode("\uFEFF" + toCsv(sh.rows))]);
+  });
+  download(makeZip(entries), base + "_tables.zip");
+}
+
 /* ============ تحويل UTM إلى WGS84 ============ */
 function utmToLatLon(easting, northing, zone, south){
   const a = 6378137.0, f = 1/298.257223563, k0 = 0.9996;
@@ -679,7 +818,8 @@ function makeZip(entries){
     const crc = crc32(data);
     const lh = new Uint8Array(30 + nameBytes.length);
     const dv = new DataView(lh.buffer);
-    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0, true);
+    const utf8Flag = /[^\x00-\x7F]/.test(name) ? 0x0800 : 0;
+    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, utf8Flag, true);
     dv.setUint16(8, 0, true); dv.setUint16(10, 0, true); dv.setUint16(12, 0, true);
     dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, data.length, true);
     dv.setUint16(26, nameBytes.length, true); dv.setUint16(28, 0, true);
@@ -688,6 +828,7 @@ function makeZip(entries){
     const cd = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(cd.buffer);
     cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint16(8, utf8Flag, true);
     cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint32(42, offset, true);
@@ -922,7 +1063,7 @@ function drawMap(canvas, pts, opts){
 /* ============ الحالة والتقرير ============ */
 const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
                 mode: "latlon", zone: 36, south: false, zoneOutside: false, axis: "ok",
-                ask: null, labelCol: -1, radius: 4, meta: {}, log: [] };
+                ask: null, sheets: [], labelCol: -1, radius: 4, meta: {}, log: [] };
 
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
@@ -981,7 +1122,25 @@ function pointsForZone(z){
   return out;
 }
 
+function renderTables(){
+  const rep = document.getElementById("result");
+  const names = state.sheets.map(s => esc(s.name)).join(" · ");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>الملف جاهز</h2>
+    <p class="lead">مفيش إحداثيات في الملف، فطلع جدول <span class="lat">DBF</span> يفتح في <span class="lat">ArcGIS</span></p>
+    <p class="hint">${ar(state.sheets.length)} ${state.sheets.length === 1 ? "جدول" : "جداول"}: ${names}</p>
+    <div class="row"><button id="tblBtn" class="primary big">حمّل ZIP (DBF + CSV)</button></div>
+    <p class="hint">لكل ورقة: <span class="lat">.dbf</span> و <span class="lat">.csv</span> و <span class="lat">.cpg</span> · <span class="lat">UTF-8</span> · كل الصفوف والأعمدة زي الملف</p>
+  </section>
+`;
+  const b = document.getElementById("tblBtn");
+  if (b) b.onclick = exportTables;
+  setStatus(state.fileName || "—", 0, "جداول");
+}
+
 function render(){
+  if (state.mode === "table"){ renderTables(); return; }
   const rep = document.getElementById("result");
   const { points, skipped, mode } = state;
   const asking = !!(state.ask && state.ask.length > 1);
@@ -1159,51 +1318,63 @@ async function handleFile(file){
   err.textContent = "";
   state.fileName = file.name;
   state.log = [];
+  state.ask = null;
+  state.sheets = [];
   setStatus(file.name, 0, "يعمل");
   const buf = await file.arrayBuffer();
-  let rows, meta = { encoding: "—", delimiter: "—", sheet: "—" };
+  let sheets = [], meta = { encoding: "—", delimiter: "—", sheet: "—" };
   if (/\.xlsx$/i.test(file.name)){
-    const parsed = parseXlsx(await unzip(buf));
-    rows = parsed.rows; meta.encoding = "⁨UTF-8⁩ داخل ⁨XML⁩"; meta.delimiter = "—"; meta.sheet = parsed.sheetName;
-    logLine("فك ضغط المصنف وقراءة الورقة: " + parsed.sheetName);
+    sheets = parseXlsxSheets(await unzip(buf));
+    meta.encoding = "⁨UTF-8⁩ داخل ⁨XML⁩";
+    meta.sheet = sheets.map(s => s.name).join(" · ");
+    logLine("فك ضغط المصنف: " + sheets.length + " ورقة");
   } else {
     meta.encoding = detectEncoding(buf);
     const parsed = parseCSV(new TextDecoder("utf-8").decode(buf));
-    rows = parsed.rows;
+    sheets = [{ name: String(file.name || "جدول").replace(/\.[^.]+$/, ""), rows: parsed.rows }];
     meta.delimiter = parsed.delimiter === "\t" ? "Tab" : parsed.delimiter === ";" ? ";" : ",";
     logLine("قراءة CSV بفاصل " + meta.delimiter);
   }
-  if (!rows.length) throw new Error("الملف مفيهوش صفوف.");
+  sheets = sheets.filter(s => s.rows && s.rows.length);
+  if (!sheets.length) throw new Error("الملف مفيهوش صفوف.");
+  state.sheets = sheets;
+  const rows = sheets[0].rows;
   logLine("صفوف مقروءة: " + rows.length);
-  const headers = rows[0].map((h,i) => String(h||"").trim() || ("عمود "+(i+1)));
+  const headers = (rows[0] || []).map((h,i) => String(h||"").trim() || ("عمود "+(i+1)));
   const body = rows.slice(1);
   state.headers = headers;
   state.rows = body;
-  const det = detectAll(headers, body);
-  if (det.mode === "none")
-    throw new Error("مفيش عمودين إحداثيات في الملف: لازم عمودين أرقام، شرق وشمال (UTM) أو خط طول وخط عرض.");
-  state.mode = det.mode;
-  state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
-  state.axis = det.axis || "ok";
-  state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
-  state.ask = det.ask || null;
-  /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
-  const zHint = (String(file.name) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
-  if (det.mode === "utm" && zHint){
-    const z = parseInt(zHint[1], 10);
-    if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
-  }
   state.labelCol = -1; state.radius = 4;
-  buildFields();
-  computePoints();
+  const det = detectAll(headers, body);
+  let coords = false;
+  if (det.mode !== "none"){
+    state.mode = det.mode;
+    state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
+    state.axis = det.axis || "ok";
+    state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
+    state.ask = det.ask || null;
+    /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
+    const zHint = (String(file.name) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
+    if (det.mode === "utm" && zHint){
+      const z = parseInt(zHint[1], 10);
+      if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
+    }
+    buildFields();
+    computePoints();
+    coords = state.points.length > 0;
+    meta.coordPair = state.mode === "utm"
+      ? `E ${headers[state.east]} / N ${headers[state.north]} (UTM ${state.zone}${state.south?"S":"N"})`
+      : `${headers[state.lon]} / ${headers[state.lat]}`;
+    meta.epsg = state.mode === "utm" ? `4326 من ${state.zone}${state.south?"S":"N"}` : "4326";
+  }
+  if (!coords){
+    state.mode = "table";
+    state.points = []; state.skipped = []; state.ask = null;
+    logLine("مفيش إحداثيات: تحويل الجداول");
+  }
   meta.rowsRead = body.length;
-  meta.coordPair = state.mode === "utm"
-    ? `E ${headers[state.east]} / N ${headers[state.north]} (UTM ${state.zone}${state.south?"S":"N"})`
-    : `${headers[state.lon]} / ${headers[state.lat]}`;
-  meta.epsg = state.mode === "utm" ? `4326 من ${state.zone}${state.south?"S":"N"}` : "4326";
   state.meta = meta;
-  logLine("أعمدة الإحداثيات: " + meta.coordPair);
-  logLine("نقاط صالحة: " + state.points.length + " ومستبعدة: " + state.skipped.length);
+  if (coords) logLine("نقاط صالحة: " + state.points.length + " ومستبعدة: " + state.skipped.length);
   render();
   document.getElementById("resetBtn").disabled = false;
 }

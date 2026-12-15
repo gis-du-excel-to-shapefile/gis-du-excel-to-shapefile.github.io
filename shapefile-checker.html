@@ -811,7 +811,7 @@ async function analyzeGeometry(shp, onProgress){
         if (roles[ri] === "hole" && a < 0){ reversedHole++; if (!firstRev) firstRev = fi + 1; }
       });
     }
-    if (open) out.push({ level: "bad", text: `${qty(open,"ring")} مش مقفولة (أول نقطة مش زي آخر نقطة).` });
+    if (open) out.push({ level: "bad", text: open===1 ? "الحلقة مش مقفولة: آخر رأس مختلف عن أول رأس." : `فيه ${fmt(open)} حلقات مش مقفولة: آخر رأس في كل حلقة مختلف عن أول رأس.` });
     if (reversedOuter) out.push({ level: "warn", text: `${qty(reversedOuter,"ring")} في الحدود الخارجية اتجاهها عكس عقارب الساعة، والمفروض مع عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
     if (reversedHole) out.push({ level: "warn", text: `${qty(reversedHole,"ring")} من حلقات الفتحات اتجاهها مع عقارب الساعة، والمفروض عكس عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
   }
@@ -900,7 +900,7 @@ async function analyzeGeometry(shp, onProgress){
       const a = Math.abs(ringArea(r)), per = ringPerimeter(r);
       if (a > 0 && per > 0 && a / (per * per) < 0.002) slivers++;
     }
-    if (slivers) out.push({ level: "warn", text: `أشكال رفيعة جدًا: ${qty(slivers,"shape")}: مساحته صغيرة جدًا بالنسبة لمحيطه.` });
+    if (slivers) out.push({ level: "warn", text: `فيه ${qty(slivers,"shape")} رفيعة جدًا: مساحتها صغيرة جدًا بالنسبة لمحيطها.` });
   }
   return out;
 }
@@ -1169,7 +1169,7 @@ const add = (level, text) => issues.push({ level, text });
     const open = shp.features.filter(f => f.closed === false).length;
     if (zero) add("bad", `مقاطع بطول صفر: ${qty(zero,"segment")} داخل الأشكال.`);
     if (dup)  add("warn", `رؤوس مكررة متتالية: ${qty(dup,"vertex")}.`);
-    if (open) add("bad", `مضلعات مش مقفولة: ${qty(open,"polygon")}.`);
+    if (open) add("bad", open===1 ? "فيه مضلع مش مقفول: آخر رأس مختلف عن أول رأس." : `فيه ${fmt(open)} مضلع مش مقفول: آخر رأس في كل واحد مختلف عن أول رأس.`);
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(`الأشكال: \u2066${fmt(i)} / ${fmt(n)}\u2069`))) add(g.level, g.text);
@@ -1622,7 +1622,7 @@ async function handleZip(buffer, name){
       }
     }
     const top=document.createElement("section");top.className="card";
-    top.innerHTML=`<h2>ملخص طبقات الحزمة <bdi>${esc(name)}</bdi></h2><p class="verdict ${errors?"bad":warnings?"warn":"ok"}">عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.</p><table><thead><tr><th>الطبقة</th><th>الهندسة</th><th>عدد الأشكال</th><th>الإسقاط</th><th>النتيجة</th></tr></thead><tbody>${inventory.map(x=>`<tr><td><bdi>${esc(x.key)}</bdi></td><td>${esc(x.type)}</td><td>${x.rec}</td><td><bdi>${esc(x.crs)}</bdi></td><td><span class="pill ${x.status}">${x.status==="bad"?"خطأ":x.status==="warn"?"تنبيه":"سليم"}</span></td></tr>`).join("")}</tbody></table>`;
+    top.innerHTML=`<h2>ملخص طبقات الحزمة</h2><p class="hint"><bdi>${esc(name)}</bdi></p><p class="verdict ${errors?"bad":warnings?"warn":"ok"}">عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.</p><table><thead><tr><th>الطبقة</th><th>الهندسة</th><th>عدد الأشكال</th><th>الإسقاط</th><th>النتيجة</th></tr></thead><tbody>${inventory.map(x=>`<tr><td><bdi>${esc(x.key)}</bdi></td><td>${esc(x.type)}</td><td>${x.rec}</td><td><bdi>${esc(x.crs)}</bdi></td><td><span class="pill ${x.status}">${x.status==="bad"?"خطأ":x.status==="warn"?"تنبيه":"سليم"}</span></td></tr>`).join("")}</tbody></table>`;
     const fixNote=document.createElement("p");fixNote.className="hint noprint";fixNote.textContent="للتصليح، ارفع الطبقة لوحدها في ZIP مستقل.";
     rep.replaceChildren(top,wrap,fixNote);
     addPrintBar(rep);
@@ -1699,4 +1699,4 @@ function wire(){
 wire();
 </script>
 </body>
-        </html>
+    </html>

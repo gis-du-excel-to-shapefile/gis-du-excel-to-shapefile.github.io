@@ -394,7 +394,8 @@ const skipBlock = (list) => {
   return `<div class="skips"><p class="skips-line">صفوف استُبعدت: ${head}</p>${rows}${more}</div>`;
 };
 
-const ar = n => String(n).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[d]);
+/* أرقام غربية: الأرقام العربية-الهندية بتتلخبط مع الحروف في العرض (٥ بتشبه هـ) */
+const ar = n => Number(n).toLocaleString("en-US");
 const fmt = (n,d=0) => Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
 const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -984,7 +985,7 @@ function findGroupCol(headers, rows, lonCol, latCol){
     for (const v of vals) counts.set(v, (counts.get(v) || 0) + 1);
     if (counts.size < 2) continue;
     const avg = vals.length / counts.size;
-    if (avg < 3) continue;   /* القيم بتتكرر ٣ صفوف في المتوسط على الأقل */
+    if (avg < 2) continue;   /* القيم بتتكرر صفين على الأقل: مجموعة من رأسين تبقى خط */
     if (avg > bestScore){ bestScore = avg; best = i; }
   }
   return best;

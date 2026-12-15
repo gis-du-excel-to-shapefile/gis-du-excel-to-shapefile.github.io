@@ -706,7 +706,8 @@ const add = (level, text) => issues.push({ level, text });
   if (shp && [11,13,15,18,21,23,25,28,31].includes(shp.shapeType))
     add("warn", "الشكل فيه Z أو M، والأفضل نقطة ثنائية الأبعاد.");
 
-  else if (dbf && dbf.fields.some(f => f.type === "C")) add("warn", "لا يوجد ملف ⁨.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁨ArcGIS⁩.");
+  if (!present.includes(shpName.toLowerCase() + ".cpg") && dbf && dbf.fields.some(f => f.type === "C"))
+    add("warn", "لا يوجد ملف ⁨.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁨ArcGIS⁩.");
 
   // الإسقاط
   if (prj){

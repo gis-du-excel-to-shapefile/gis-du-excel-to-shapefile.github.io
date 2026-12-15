@@ -1366,6 +1366,44 @@ function pointsForZone(z){
   return out;
 }
 
+function renderZoneAsk(){
+  const rep = document.getElementById("result");
+  const zs = state.zoneAsk || [];
+  const cells = zs.map((z, i) => `<div class="askCell"><button class="zoneBtn" data-z="${z}"><span class="lat">${z}N</span></button><figure><canvas id="zask${i}" width="430" height="320"></canvas><figcaption><span class="lat">UTM ${z}N</span></figcaption></figure></div>`).join("");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>النطاق محتاج تأكيد</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
+    <p class="lead">الأرقام تنفع على أكتر من نطاق، ومش هنختار لوحدنا. اختار النطاق اللي النقاط عليه جوه مصر، وبعدها الأداة تكمّل المضلعات أو الخطوط.</p>
+    <div class="askRow">${cells}</div>
+  </section>`;
+  (state.zoneAsk || []).forEach((z, i) => {
+    const cv = document.getElementById("zask" + i);
+    if (cv){
+      const pts = [];
+      for (const row of state.rows){
+        const e = Number(String(row[state.east] ?? "").replace(/,/g, ""));
+        const n = Number(String(row[state.north] ?? "").replace(/,/g, ""));
+        if (!isFinite(e) || !isFinite(n)) continue;
+        const ll = utmToLatLon(e, n, z, false);
+        pts.push([ll.lon, ll.lat]);
+        if (pts.length > 400) break;
+      }
+      drawMap(cv, pts, { radius: 5, outline: true });
+    }
+  });
+  document.querySelectorAll(".zoneBtn").forEach(b => {
+    b.onclick = async () => {
+      zonePicked = parseInt(b.getAttribute("data-z"), 10);
+      state.zoneAsk = null; state.ask = null;
+      state.zone = zonePicked; state.zoneOutside = false;
+      const f = state.file;
+      if (f) await handleFile(f);
+    };
+  });
+  setStatus(state.fileName || "—", 0, "اختار النطاق");
+}
+
 function renderProgress(name, text){
   const rep = document.getElementById("result");
   rep.innerHTML = `
@@ -1522,6 +1560,7 @@ function renderTables(){
 }
 
 function render(){
+  if (state.mode === "askzone"){ renderZoneAsk(); return; }
   if (state.mode === "geomask"){ renderGeomAsk(); return; }
   if (state.mode === "features"){ renderFeatures(); return; }
   if (state.mode === "sheetask"){ renderSheetAsk(); return; }
@@ -1752,7 +1791,7 @@ function renderFeatures(){
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
       <span class="srs-v">WGS 1984 · EPSG:4326</span>
-      <span class="srs-n">${state.mode === "utm" ? `المصدر <span class="lat">UTM ${state.zone}N</span> اتحوّل لدرجات` : "المصدر بالدرجات"}</span>
+      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
     </div>
     ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
     ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}
@@ -1808,6 +1847,9 @@ function exportShp(){
 
 /* ============ التشغيل ============ */
 async function handleFile(file){
+  /* كل ملف جديد بيبدأ من غير أي اختيار من الملف اللي قبله */
+  if (state.file !== file){ zonePicked = null; geomPicked = null; }
+  state.file = file;
   const err = document.getElementById("err");
   err.textContent = "";
   state.fileName = file.name;
@@ -1916,6 +1958,7 @@ async function useSheets(meta){
     state.sheetUsed = pick.name;
     logLine("صفوف مقروءة: " + body.length);
     state.mode = det.mode;
+    state.srcMode = det.mode;
     state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
     state.axis = det.axis || "ok";
     state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
@@ -1932,6 +1975,14 @@ async function useSheets(meta){
       det.mode === "utm" ? det.north : det.lat);
     if (gCol >= 0){
       state.groupCol = gCol;
+      /* نطاق مش متحدد في ملف مضلعات/خطوط: نسأل قبل ما نبني الأشكال، زي مسار النقاط */
+      if (det.mode === "utm" && state.ask && state.ask.length > 1 && zonePicked === null){
+        state.zoneAsk = state.ask.slice(0, 2);
+        state.mode = "askzone";
+        state.ask = null;
+        render();
+        return;
+      }
       const { groups, skipped: gskipped } = buildFeatures();
       state.features = Array.from(groups.values());
       state.featureSkipped = gskipped;
@@ -1947,7 +1998,7 @@ async function useSheets(meta){
       state.geomAsk = false;
       state.fields = featureFields();
       state.mode = "features";
-      meta.coordPair = state.mode === "utm" ? `UTM ${state.zone}N` : "درجات";
+      meta.coordPair = (state.srcMode || state.mode) === "utm" ? `UTM ${state.zone}${state.south ? "S" : "N"}` : "درجات";
       meta.rowsRead = body.length;
       logLine("مجموعات: " + state.features.length);
       render();
@@ -2041,4 +2092,4 @@ function wire(){
 wire();
 </script>
 </body>
-            </html>
+                   </html>

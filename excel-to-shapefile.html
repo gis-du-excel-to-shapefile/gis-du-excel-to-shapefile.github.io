@@ -301,7 +301,6 @@
     <strong>اسحب ملف <span class="lat">Excel</span> هنا</strong>
     <p>أو اختار ملف من جهازك</p>
     <input type="file" id="file" accept=".xlsx,.csv,.txt" hidden>
-    <input type="file" id="boundaryFile" accept=".zip" hidden>
   </div>
 
   <div class="tbl-scroll">
@@ -338,13 +337,13 @@ const SKIP = {
    "شيل المسافات وخلي الخلية رقم عادي."],
  "قيم UTM خارج المدى المتوقع": ["قيم UTM خارج المدى",
    "أرقام الشرق والشمال مش في مدى نطاق UTM المكتوب.",
-   "راجع نطاق UTM ونصف الكرة من لوحة الأعمدة، أو صحح الرقم في الإكسيل."],
+   "تأكد إن العمودين شرق وشمال مش متبدلين، أو صحح الرقم في الإكسيل."],
  "خط العرض خارج المدى (-90 إلى 90)": ["خط العرض خارج النطاق",
    "خط العرض بيسير من -٩٠ لـ ٩٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
-   "بدّل عمود الطول والعرض من لوحة الأعمدة، أو صحح الرقم في الإكسيل."],
+   "صحح الرقم في الإكسيل."],
  "خط الطول خارج المدى (-180 إلى 180)": ["الطول خارج النطاق",
    "الطول بيسير من -١٨٠ لـ ١٨٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
-   "بدّل العمودين من لوحة الأعمدة، أو صحح الرقم في الإكسيل."]
+   "صحح الرقم في الإكسيل."]
 };
 const skipBlock = (list) => {
   if (!list.length) return "";
@@ -550,45 +549,68 @@ function classifyAxes(aVals, bVals){
   return { kind:"range" };
 }
 
-function detectColumns(headers, rows){
+/* ============ كشف الأعمدة ونظام الإحداثيات ============ */
+function detectAll(headers, rows){
   const stats = headers.map((h,i) => numericStats(rows.map(r => r[i])));
-  const has = i => stats[i].n > 0;
-  const nameOf = h => String(h||"").toLowerCase();
-  let lon = -1, lat = -1, east = -1, north = -1;
-  headers.forEach((h,i) => {
-    const n = nameOf(h);
-    if (/lon|long|lng|طول|x_|^x$|easting|east/.test(n) && lon<0 && has(i)) lon = i;
-    if (/lat|عرض|y_|^y$|northing|north/.test(n) && lat<0 && has(i)) lat = i;
-  });
-  headers.forEach((h,i) => {
-    if (!has(i)) return;
-    const s = stats[i];
-    if (/east/.test(nameOf(h)) && east<0) east = i;
-    if (/north/.test(nameOf(h)) && north<0) north = i;
-    if (east<0 && s.min > 100000 && s.max < 1000000) east = i;
-    if (north<0 && s.min > 100000 && s.max < 10000000) north = i;
-  });
-  let mode = "latlon";
-  if (lon<0 && lat<0 && east>=0 && north>=0) mode = "utm";
+  const cols = stats.map((s,i) => ({ i, s, h: String(headers[i]||"").toLowerCase() })).filter(c => c.s.n > 0);
+  const isEast  = c => c.s.min >= 100000 && c.s.max <= 1000000;
+  const isNorth = c => c.s.min >= 0 && c.s.max <= 10000000 && c.s.max > 100000;
+  const isLon   = c => c.s.min >= -180 && c.s.max <= 180;
+  const isLat   = c => c.s.min >= -90 && c.s.max <= 90;
+  const hEast  = c => /شرق|east|^x$|^x_|_x$/.test(c.h);
+  const hNorth = c => /شمال|north|^y$|^y_|_y$/.test(c.h);
+  const hLon   = c => /طول|lon|long|lng/.test(c.h);
+  const hLat   = c => /عرض|lat/.test(c.h);
+
+  /* 1) زوج UTM: أرقام بالمتر */
+  let utm = null;
+  for (const e of cols) for (const n of cols){
+    if (e.i === n.i || !isEast(e) || !isNorth(n)) continue;
+    const score = (hEast(e) ? 2 : 0) + (hNorth(n) ? 2 : 0);
+    if (!utm || score > utm.score) utm = { e: e.i, n: n.i, score };
+  }
+  /* 2) زوج خط طول وخط عرض: درجات */
+  let ll = null;
+  for (const a of cols) for (const b of cols){
+    if (a.i === b.i || !isLon(a) || !isLat(b)) continue;
+    const score = (hLon(a) ? 2 : 0) + (hLat(b) ? 2 : 0);
+    if (!ll || score > ll.score) ll = { a: a.i, b: b.i, score };
+  }
+  /* لو الملف فيه الزوجين، عنوان العمود هو اللي يحكم */
+  let mode = utm ? "utm" : (ll ? "latlon" : "none");
+  if (utm && ll) mode = ll.score >= utm.score ? "latlon" : "utm";
+
+  if (mode === "utm"){
+    const z = pickZone(rows, utm.e, utm.n);
+    return { mode: "utm", east: utm.e, north: utm.n, lon: -1, lat: -1,
+             zone: z.zone, south: false, zoneOutside: z.outside, axis: "ok" };
+  }
   if (mode === "latlon"){
-    if (lon<0 || lat<0){
-      for (let i=0;i<headers.length;i++){
-        if (!has(i)) continue;
-        const s = stats[i];
-        if (lat<0 && s.min >= -90 && s.max <= 90 && i!==lon) { lat = i; continue; }
-        if (lon<0 && s.min >= -180 && s.max <= 180) { lon = i; }
-      }
-    }
-    if (lon<0 && east>=0) lon = east;
-    if (lat<0 && north>=0) lat = north;
-  }
-  let swapped = false, axis = "ok";
-  if (mode === "latlon" && lon >= 0 && lat >= 0){
     const num = i => rows.map(r => Number(String(r[i] ?? "").replace(/,/g, "")));
-    const c = classifyAxes(num(lon), num(lat));
-    axis = (c.kind === "swap") ? "ok" : c.kind;
+    const c = classifyAxes(num(ll.a), num(ll.b));
+    const colA = cols.find(x => x.i === ll.a), colB = cols.find(x => x.i === ll.b);
+    const hinted = [hLon, hLat].some(f => f(colA) || f(colB));
+    if (c.kind === "swap") return { mode: "latlon", lon: ll.b, lat: ll.a, east: -1, north: -1, axis: "ok" };
+    const axis = c.kind === "ambiguous" ? (hinted ? "ok" : "ambiguous") : c.kind;
+    return { mode: "latlon", lon: ll.a, lat: ll.b, east: -1, north: -1, axis };
   }
-  return { mode, lon, lat, east, north, stats, swapped, axis };
+  return { mode: "none" };
+}
+
+/* نفترض 36N لأنها نطاق دمياط ووسط الدلتا؛ ولو النقاط كلها بره مصر بنجرّب النطاقات المجاورة */
+function pickZone(rows, eCol, nCol){
+  const v = rows.slice(0, 500)
+    .map(r => [Number(String(r[eCol] ?? "").replace(/,/g,"")), Number(String(r[nCol] ?? "").replace(/,/g,""))])
+    .filter(([e,n]) => isFinite(e) && isFinite(n));
+  const inside = (e, n, z) => {
+    const ll = utmToLatLon(e, n, z, false);
+    return inBox(ll.lat, EGY.lat[0], EGY.lat[1]) && inBox(ll.lon, EGY.lon[0], EGY.lon[1]);
+  };
+  if (!v.length) return { zone: 36, outside: true };
+  if (v.every(([e,n]) => inside(e,n,36))) return { zone: 36, outside: false };
+  const fit = [35,37,34,38,33,39].filter(z => v.every(([e,n]) => inside(e,n,z)));
+  if (fit.length === 1) return { zone: fit[0], outside: false };
+  return { zone: 36, outside: true };
 }
 
 /* ============ كتابة Shapefile ============ */
@@ -846,8 +868,9 @@ function drawMap(canvas, pts, opts){
 }
 
 /* ============ الحالة والتقرير ============ */
-const state = { headers: [], rows: [], points: [], skipped: [], boundary: null, fields: [], fieldMap: {},
-                mode: "latlon", zone: 36, south: false, meta: {}, log: [] };
+const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
+                mode: "latlon", zone: 36, south: false, zoneOutside: false, axis: "ok",
+                labelCol: -1, radius: 4, meta: {}, log: [] };
 
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
@@ -862,12 +885,6 @@ function logLine(text){
   state.log.push({ t, text });
 }
 
-function columnSelect(id, headers, selected){
-  return `<select id="${id}">${headers.map((h,i)=>`<option value="${i}"${i===selected?" selected":""}>${esc(h||("عمود "+(i+1)))}</option>`).join("")}</select>`;
-}
-
-
-
 const SAMPLE_CSV = "الاسم,خط الطول,خط العرض\n" +
  "مدينة المنشأة,31.8009,26.4753\n" +
  "قرية البواريك,31.7560,26.5010\n" +
@@ -881,143 +898,47 @@ const SAMPLE_CSV = "الاسم,خط الطول,خط العرض\n" +
 
 /* ===== خريطة مصغّرة جنب الجدول: شكل مصر + النقاط ===== */
 const EGY_OUTLINE = [[34.9226, 29.50133], [34.64174, 29.09942], [34.42655, 28.34399], [34.15451, 27.8233], [33.92136, 27.6487], [33.58811, 27.97136], [33.13676, 28.41765], [32.42323, 29.85108], [32.32046, 29.76043], [32.73482, 28.70523], [33.34876, 27.69989], [34.10455, 26.14227], [34.47387, 25.59856], [34.79507, 25.03375], [35.69241, 23.92671], [35.49372, 23.75237], [35.52598, 23.10244], [36.69069, 22.20485], [36.86623, 22], [32.9, 22], [29.02, 22], [25, 22], [25, 25.6825], [25, 29.238655], [24.70007, 30.04419], [24.95762, 30.6616], [24.80287, 31.08929], [25.16482, 31.56915], [26.49533, 31.58568], [27.45762, 31.32126], [28.45048, 31.02577], [28.91353, 30.87005], [29.68342, 31.18686], [30.09503, 31.4734], [30.97693, 31.55586], [31.68796, 31.4296], [31.96041, 30.9336], [32.19247, 31.26034], [32.99392, 31.02407], [33.7734, 30.96746], [34.26544, 31.21936], [34.9226, 29.50133]];
-function drawThumb(){
-  const cv = document.getElementById("pvMap");
-  if (!cv) return;
-  const dpr = window.devicePixelRatio || 1;
-  const W = cv.clientWidth || 120, H = cv.clientHeight || 120;
-  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
-  const g = cv.getContext("2d");
-  g.setTransform(dpr,0,0,dpr,0,0);
-  const pts = state.points || [];
-  let minLon = 24.5, maxLon = 37, minLat = 22, maxLat = 32;
-  for (const p of pts){ minLon = Math.min(minLon,p.lon); maxLon = Math.max(maxLon,p.lon);
-                        minLat = Math.min(minLat,p.lat); maxLat = Math.max(maxLat,p.lat); }
-  const pad = 0.6;
-  minLon -= pad; maxLon += pad; minLat -= pad; maxLat += pad;
-  const s = Math.min(W/(maxLon-minLon), H/(maxLat-minLat));
-  const ox = (W - (maxLon-minLon)*s)/2, oy = (H - (maxLat-minLat)*s)/2;
-  const X = lon => ox + (lon-minLon)*s, Y = lat => H - oy - (lat-minLat)*s;
-  g.clearRect(0,0,W,H);
-  g.beginPath();
-  EGY_OUTLINE.forEach(([lo,la],i) => i ? g.lineTo(X(lo),Y(la)) : g.moveTo(X(lo),Y(la)));
-  g.closePath();
-  g.fillStyle = "#f2f5f7"; g.fill();
-  g.strokeStyle = "#c3ced5"; g.lineWidth = 1; g.stroke();
-  g.fillStyle = "#17506b";
-  for (const p of pts){ g.beginPath(); g.arc(X(p.lon), Y(p.lat), 1.9, 0, 6.2832); g.fill(); }
-}
-
-function previewBlock(){
-  if (!state.rows || !state.rows.length) return "";
-  const lonI = state.mode === "utm" ? state.east : state.lon;
-  const latI = state.mode === "utm" ? state.north : state.lat;
-  let pick = [];
-  if (state.labelCol >= 0) pick.push(state.labelCol);
-  pick.push(lonI, latI);
-  pick = pick.filter((v,i,a) => v >= 0 && a.indexOf(v) === i);
-  if (pick.length < 3){
-    for (let i = 0; i < state.headers.length && pick.length < 3; i++)
-      if (pick.indexOf(i) < 0) pick.push(i);
+function noteBlock(){
+  if (state.axis === "ambiguous"){
+    return `<div class="swap"><span>مش واضح أنهي عمود خط الطول: استخدمت <span class="lat">${esc(state.headers[state.lon]||"")}</span> كخط طول و<span class="lat">${esc(state.headers[state.lat]||"")}</span> كخط عرض. لو العكس، بدّلهم.</span><button id="swapBtn">بدّل</button></div>`;
   }
-  const tag = i => (i === lonI) ? "X" : (i === latI ? "Y" : "");
-  const head = pick.map(i => `<th>${esc(String(state.headers[i]||""))}${tag(i) ? ' <span class="pt">'+tag(i)+'</span>' : ""}</th>`).join("");
-  const body = state.rows.slice(0,5).map(r =>
-    "<tr>" + pick.map(i => `<td>${esc(String(r[i] ?? ""))}</td>`).join("") + "</tr>").join("");
-  const extra = state.headers.length - pick.length;
-  const more = extra > 0 ? `<p class="pv-more">+ ${ar(extra)} عمود في الملف، بتظهر كلها في الـ Shapefile</p>` : "";
-  const moreRow = extra > 0 ? `<tr class="pv-more-row"><td colspan="${pick.length}">+ ${ar(extra)} عمود في الملف، بتظهر كلها في الـ Shapefile</td></tr>` : "";
-  return `<div class="pv-row"><div class="pv"><table class="pv-t"><thead><tr>${head}</tr></thead><tbody>${body}${moreRow}</tbody></table></div><canvas id="pvMap" class="pv-map"></canvas></div>`;
-}
-
-function swapBlock(){
+  if (state.mode === "utm" && state.zoneOutside){
+    return `<div class="swap"><span>النقاط طلعت برّه نطاق مصر على <span class="lat">UTM ${state.zone}N</span>. راجع أرقام الشرق والشمال في الملف.</span></div>`;
+  }
   return "";
-  if (!state.swapped || state.mode !== "latlon") return "";
-  return `<div class="swap"><span>غالبًا عمود الطول والعرض متبدلين — قريتهم على التبديل</span><button id="swapBtn">أبدلهم</button></div>`;
 }
 
 function render(){
   const rep = document.getElementById("result");
-  const { headers, points, skipped, mode } = state;
-  const uncertain = (mode === "latlon" && (state.lon < 0 || state.lat < 0)) ||
-                    mode === "utm" ||
-                    (state.rows.length > 0 && skipped.length / state.rows.length > 0.2);
-  let minLon=Infinity,minLat=Infinity,maxLon=-Infinity,maxLat=-Infinity;
-  for (const p of points){ minLon=Math.min(minLon,p.lon); maxLon=Math.max(maxLon,p.lon);
-                           minLat=Math.min(minLat,p.lat); maxLat=Math.max(maxLat,p.lat); }
-  const bbox = points.length
-    ? `خط الطول <span dir="ltr">${minLon.toFixed(5)} – ${maxLon.toFixed(5)}</span> &nbsp;|&nbsp; خط العرض <span dir="ltr">${minLat.toFixed(5)} – ${maxLat.toFixed(5)}</span>`
-    : "—";
-  const modeText = mode === "utm" ? `UTM ${state.zone}${state.south?"S":"N"}` : "خط طول وخط عرض";
-
+  const { points, skipped, mode } = state;
+  const src = mode === "utm"
+    ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات`
+    : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`;
   rep.innerHTML = `
-  ${previewBlock()}
-  ${swapBlock()}
   <section class="card">
-    <h2>الملف جاهز</h2>
-    <p class="lead">قرأ ${ar(points.length)} نقاط${skipped.length?" · اتجاهل "+ar(skipped.length):" · مفيش صفوف اتجاهلت"}</p>
-    ${skipBlock(skipped)}
-    <div class="row">
-      <button id="shpBtn" class="primary big"${points.length?"":" disabled"}>حمّل Shapefile</button>
-      <button id="printBtn">طباعة</button>
-    </div>
-    <p class="hint"><span class="lat">ZIP: .shp .shx .dbf .prj .cpg · WGS 1984 (EPSG:4326) · Esri WKT · UTF-8</span></p>
+    <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
+    <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · تجاهل " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
-      <span class="srs-k">الإسقاط المكاني</span>
-      <span class="srs-v"><span class="lat">WGS 1984 · EPSG:4326</span></span>
-      <span class="srs-n">${mode==="utm" ? "مصدر الإحداثيات <span class=\"lat\">UTM "+state.zone+(state.south?"S":"N")+"</span> ثم حُوِّلت إلى <span class=\"lat\">WGS 1984</span>" : "<span class=\"lat\">GCS_WGS_1984 — Esri WKT</span>"}</span>
+      <span class="srs-k">الإسقاط</span>
+      <span class="srs-v">WGS 1984 · EPSG:4326</span>
+      <span class="srs-n">${src}</span>
     </div>
-    <dl class="readout" style="margin:12px 0">
-      <dt>الترميز</dt><dd>${esc(state.meta.encoding||"—")}</dd>
-      <dt>الفاصل</dt><dd>${esc(state.meta.delimiter||"—")}</dd>
-      <dt>الورقة</dt><dd>${esc(state.meta.sheet||"—")}</dd>
-      <dt>صفوف مقروءة</dt><dd>${fmt(state.meta.rowsRead||0)}</dd>
-      <dt>صفوف مستبعدة</dt><dd>${fmt(skipped.length)}</dd>
-      <dt>عمودا الإحداثيات</dt><dd>${esc(state.meta.coordPair||"—")}</dd>
-      <dt>رمز <span class="lat">EPSG</span></dt><dd><span class="lat">EPSG:${esc(state.meta.epsg||"4326")}</span></dd>
-      <dt>حقول الخروج</dt><dd>${state.fields.map(f=>esc(f.name)).join(" ")}</dd>
-    </dl>
-    <div id="mapWrap"><canvas id="map" width="1000" height="600"></canvas></div>
-
-    <details open>
-      <summary>${uncertain ? "أعمدة الإحداثيات" : "الأعمدة والتسمية"}</summary>
-      <div class="grid">
-        <div><label>نوع الإحداثيات</label>
-          <select id="modeSel">
-            <option value="latlon"${mode==="latlon"?" selected":""}>خط طول / خط عرض (درجات)</option>
-            <option value="utm"${mode==="utm"?" selected":""}>UTM (شرق / شمال بالمتر)</option>
-          </select></div>
-        <div><label>${mode==="utm"?"عمود الشرق":"عمود خط الطول"}</label>
-          ${columnSelect("colLon", headers, mode==="utm"?state.east:state.lon)}</div>
-        <div><label>${mode==="utm"?"عمود الشمال":"عمود خط العرض"}</label>
-          ${columnSelect("colLat", headers, mode==="utm"?state.north:state.lat)}</div>
-        ${mode==="utm"?`<div><label>نطاق UTM</label><input type="number" id="zoneInput" value="${state.zone}" min="1" max="60"></div>
-        <div><label>نصف الكرة</label><select id="hemiSel"><option value="N"${!state.south?" selected":""}>شمالي</option><option value="S"${state.south?" selected":""}>جنوبي</option></select></div>`:""}
-        <div><label>اسم النقطة</label>
-          <select id="labelSel"><option value="-1">بدون تسمية</option>${headers.map((h,i)=>`<option value="${i}"${i===state.labelCol?" selected":""}>${esc(h)}</option>`).join("")}</select></div>
-        <div><label>حجم الرمز</label><input type="number" id="sizeInput" value="${state.radius}" min="1" max="12" step="0.5"></div>
-        <div><label>خط تحت النقاط</label><button id="boundaryBtn" style="width:100%">اختار Shapefile حدود (ZIP)</button></div>
-      </div>
-      <div class="row"><button id="geoBtn">GeoJSON</button><button id="kmlBtn">KML</button></div>
-      <p class="hint">أعمدة Shapefile: ${state.fields.map(f=>esc(f.name)).join("، ")}</p>
-      ${skipped.length?`<p class="hint">استُبعد ${fmt(skipped.length)} صفًا: ${esc(skipped[0].reason)}${skipped.length>1?" وغيره":""}.</p>`:""}
-    </details>
+    ${noteBlock()}
+    ${skipBlock(skipped)}
+    <div class="row"><button id="shpBtn" class="primary big"${points.length ? "" : " disabled"}>حمّل Shapefile</button></div>
+    <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
+    <div id="mapWrap"><canvas id="map" width="900" height="470"></canvas></div>
   </section>
-
 `;
-
-  drawThumb();
-  drawMap(document.getElementById("map"), state.points, {
-    boundary: state.boundary, labelField: state.labelCol >= 0, radius: state.radius, showGrid: true
-  });
-  { const sb = document.getElementById("swapBtn");
-    if (sb) sb.onclick = () => { const t = state.lon; state.lon = state.lat; state.lat = t;
-      state.swapped = false; state.axis = "ok";
-      const s1 = document.getElementById("lon"), s2 = document.getElementById("lat");
-      if (s1 && s2){ s1.value = String(state.lon); s2.value = String(state.lat); }
-      computePoints(); buildFields(); render(); }; }
-  setStatus(state.fileName || "—", state.points.length, "جاهز");
-  wireControls();
+  if (points.length) drawMap(document.getElementById("map"), state.points, { radius: 4, showGrid: true });
+  const sb = document.getElementById("swapBtn");
+  if (sb) sb.onclick = () => {
+    const t = state.lon; state.lon = state.lat; state.lat = t;
+    state.axis = "ok"; computePoints(); buildFields(); render();
+  };
+  const sBtn = document.getElementById("shpBtn");
+  if (sBtn) sBtn.onclick = exportShp;
+  setStatus(state.fileName || "—", state.points.length, points.length ? "جاهز" : "—");
 }
 
 function computePoints(){
@@ -1046,14 +967,14 @@ function computePoints(){
         skipped.push({ row: rowNo,
           title: "قيمة خارج النطاق: " + String(r[latCol] ?? "").trim() + " في عمود العرض",
           why: "خط العرض داخل مصر بين ٢٢ و٣٢، والرقم ده برّه النطاق.",
-          how: "صحّح الرقم في الإكسل، أو بدّل عمود الطول والعرض من لوحة الأعمدة." });
+          how: "صحّح الرقم في الإكسل." });
         return;
       }
       if (!inBox(lon, EGY.lon[0], EGY.lon[1])){
         skipped.push({ row: rowNo,
           title: "قيمة خارج النطاق: " + String(r[lonCol] ?? "").trim() + " في عمود الطول",
           why: "خط الطول داخل مصر بين ٢٤ و٣٧، والرقم ده برّه النطاق.",
-          how: "صحّح الرقم في الإكسل، أو بدّل عمود الطول والعرض من لوحة الأعمدة." });
+          how: "صحّح الرقم في الإكسل." });
         return;
       }
     } else {
@@ -1098,8 +1019,8 @@ function buildFields(){
   cols.forEach((c, i) => {
     if (names[i]) return;
     let n;
-    if (coordCols[0] === i) n = "X";
-    else if (coordCols[1] === i) n = "Y";
+    if (coordCols[0] === i) n = state.mode === "utm" ? "EAST" : "LON";
+    else if (coordCols[1] === i) n = state.mode === "utm" ? "NORTH" : "LAT";
     else if (c.type === "C" && textIdx === 0){ n = "NAME"; textIdx++; }
     else if (c.type === "C"){ textIdx++; n = "TXT" + textIdx; }
     else { n = VALS[valIdx] || ("VAL" + (valIdx+1)); valIdx++; }
@@ -1108,31 +1029,6 @@ function buildFields(){
     used.add(out); names[i] = out;
   });
   state.fields = cols.map((c, i) => Object.assign({}, c, { name: names[i] }));
-}
-
-function wireControls(){
-  const $ = id => document.getElementById(id);
-  const apply = () => {
-    const mode = $("modeSel").value;
-    state.mode = mode;
-    if (mode === "utm"){
-      state.east = +$("colLon").value; state.north = +$("colLat").value;
-      state.zone = Math.max(1, Math.min(60, +$("zoneInput").value || 36));
-      state.south = $("hemiSel").value === "S";
-    } else {
-      state.lon = +$("colLon").value; state.lat = +$("colLat").value;
-    }
-    state.labelCol = +$("labelSel").value;
-    state.radius = Math.max(1, Math.min(12, +$("sizeInput").value || 4));
-    computePoints(); render();
-  };
-  ["colLon","colLat","zoneInput","hemiSel","labelSel","sizeInput"].forEach(id => { const el = $(id); if (el) el.onchange = apply; });
-  if ($("modeSel")) $("modeSel").onchange = () => { state.mode = $("modeSel").value; render(); };
-  if ($("boundaryBtn")) $("boundaryBtn").onclick = () => document.getElementById("boundaryFile").click();
-  if ($("printBtn")) $("printBtn").onclick = () => window.print();
-  if ($("shpBtn")) $("shpBtn").onclick = exportShp;
-  if ($("geoBtn")) $("geoBtn").onclick = exportGeoJSON;
-  if ($("kmlBtn")) $("kmlBtn").onclick = exportKML;
 }
 
 function download(blob, name){
@@ -1165,58 +1061,6 @@ function exportShp(){
   download(blob, base + "_shp.zip");
 }
 
-function exportGeoJSON(){
-  const feats = state.points.map(p => {
-    const props = {};
-    for (const f of state.fields) props[f.name] = p.row[f.col];
-    return { type:"Feature", properties: props, geometry: { type:"Point", coordinates:[p.lon, p.lat] } };
-  });
-  const gj = { type:"FeatureCollection", features: feats };
-  download(new Blob([JSON.stringify(gj, null, 1)], {type:"application/geo+json"}), (state.fileName||"points").replace(/\.[^.]+$/,"") + ".geojson");
-}
-
-function exportKML(){
-  const name = (state.fileName||"points").replace(/\.[^.]+$/,"");
-  const placemarks = state.points.map((p,i) => {
-    const label = state.labelCol >= 0 ? p.label : "نقطة " + (i+1);
-    return `    <Placemark>\n      <name>${esc(String(label||""))}</name>\n      <Point><coordinates>${p.lon},${p.lat},0</coordinates></Point>\n    </Placemark>`;
-  }).join("\n");
-  const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n  <Document>\n    <name>${esc(name)}</name>\n${placemarks}\n  </Document>\n</kml>`;
-  download(new Blob([kml], {type:"application/vnd.google-earth.kml+xml"}), name + ".kml");
-}
-
-/* ============ Shapefile الحدود ============ */
-function readBoundary(buffer){
-  return unzip(buffer).then(files => {
-    const shpKey = Object.keys(files).find(n => /\.shp$/i.test(n));
-    if (!shpKey) throw new Error("لا يوجد ملف ⁨.shp⁩ داخل حزمة الحدود.");
-    const buf = files[shpKey].buffer;
-    const dv = new DataView(buf);
-    const rings = [];
-    let p = 100;
-    while (p + 8 <= buf.byteLength){
-      const contentLen = dv.getInt32(p+4, false)*2;
-      const cstart = p+8;
-      const st = dv.getInt32(cstart, true);
-      if (st === 5 || st === 3){
-        const numParts = dv.getInt32(cstart+36, true);
-        const numPoints = dv.getInt32(cstart+40, true);
-        const parts = [];
-        for (let i=0;i<numParts;i++) parts.push(dv.getInt32(cstart+44+i*4, true));
-        const ptsStart = cstart + 44 + numParts*4;
-        for (let i=0;i<numParts;i++){
-          const a = parts[i], b = (i+1<numParts)?parts[i+1]:numPoints;
-          const ring = [];
-          for (let k=a;k<b;k++) ring.push([dv.getFloat64(ptsStart+k*16, true), dv.getFloat64(ptsStart+k*16+8, true)]);
-          if (ring.length>2) rings.push(ring);
-        }
-      }
-      p = cstart + contentLen;
-    }
-    return { rings };
-  });
-}
-
 /* ============ التشغيل ============ */
 async function handleFile(file){
   const err = document.getElementById("err");
@@ -1243,11 +1087,19 @@ async function handleFile(file){
   const body = rows.slice(1);
   state.headers = headers;
   state.rows = body;
-  const det = detectColumns(headers, body);
+  const det = detectAll(headers, body);
+  if (det.mode === "none")
+    throw new Error("مفيش عمودين إحداثيات في الملف: لازم عمودين أرقام، شرق وشمال (UTM) أو خط طول وخط عرض.");
   state.mode = det.mode;
   state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
-  state.swapped = !!det.swapped; state.axis = det.axis || "ok";
-  state.zone = 36; state.south = false;
+  state.axis = det.axis || "ok";
+  state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
+  /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
+  const zHint = (String(file.name) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
+  if (det.mode === "utm" && zHint){
+    const z = parseInt(zHint[1], 10);
+    if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; }
+  }
   state.labelCol = -1; state.radius = 4;
   buildFields();
   computePoints();
@@ -1266,7 +1118,6 @@ async function handleFile(file){
 function wire(){
   const drop = document.getElementById("drop");
   const input = document.getElementById("file");
-  const bInput = document.getElementById("boundaryFile");
   const err = document.getElementById("err");
   const load = async f => {
     try { await handleFile(f); }
@@ -1285,16 +1136,8 @@ function wire(){
   drop.addEventListener("drop", e => {
     const f = e.dataTransfer.files[0];
     if (!f) return;
-    if (/\.zip$/i.test(f.name)) { loadBoundary(f); return; }
     load(f);
   });
-  const loadBoundary = async f => {
-    try {
-      state.boundary = await readBoundary(await f.arrayBuffer());
-      render();
-    } catch(e){ err.textContent = "مش قادر أقرا الحدود: " + (e.message||e); }
-  };
-  bInput.addEventListener("change", () => { if (bInput.files[0]) loadBoundary(bInput.files[0]); });
   document.addEventListener("keydown", e => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "o" || e.key === "O")){
       e.preventDefault(); input.click();
@@ -1313,4 +1156,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

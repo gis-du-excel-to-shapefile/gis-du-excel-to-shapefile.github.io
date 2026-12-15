@@ -1266,6 +1266,7 @@ function renderTables(){
   rep.innerHTML = `
   <section class="card">
     <h2>الملف جاهز</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
     <p class="lead">مفيش إحداثيات في الملف، فطلع جدول <span class="lat">DBF</span> يفتح في <span class="lat">ArcGIS</span></p>
     <p class="hint">${ar(state.sheets.length)} ${state.sheets.length === 1 ? "جدول" : "جداول"}: ${names}</p>
     <div class="row"><button id="tblBtn" class="primary big">حمّل ZIP (DBF + CSV)</button></div>
@@ -1290,6 +1291,7 @@ function render(){
   rep.innerHTML = `
   <section class="card">
     <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
+    <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
     <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · تجاهل " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
@@ -1567,4 +1569,4 @@ function wire(){
 wire();
 </script>
 </body>
-</html>
+    </html>

@@ -853,7 +853,8 @@ async function renderReport(state){
   const rep = document.getElementById("report");
   const issues = [];
   
-const REM = (t) => {
+const REM = (t, level) => {
+  if (level === "ok") return null;
   if (t.includes(".prj")) return ["الملف مفيهوش تعريف الإسقاط، فالأداة مش عارفة الإحداثيات بنظام إيه.","حدّد الإسقاط من ArcGIS (Define Projection)، أو أعد التحويل من هنا."];
   if (t.includes(".cpg")) return ["مفيش ملف يحدد ترميز الحروف، فالعربي بيطلع مشوّه في ArcGIS.","أعد التصدير من هنا، أو أضف ملف .cpg بترميز UTF-8."];
   if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز ١٢٥٢ فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
@@ -1113,7 +1114,7 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>النتائج</h2>
     <ul class="issues">
-      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : "سليم"}</span> ${esc(i.text)}${(()=>{const r=REM(i.text);return r?`<span class="skip-n">ليه: ${esc(r[0])}</span><span class="skip-n">الحل: ${esc(r[1])}</span>`:""})()}</li>`).join("")}
+      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : "سليم"}</span> ${esc(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${esc(r[0])}</span><span class="skip-n">الحل: ${esc(r[1])}</span>`:""})()}</li>`).join("")}
     </ul>
   </section>`;
   { const pb = document.getElementById("printBtn"); if (pb) rep.appendChild(pb); }
@@ -1252,4 +1253,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+      </html>

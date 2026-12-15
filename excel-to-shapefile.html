@@ -335,7 +335,7 @@
   <table class="spec-table">
     <tr><th>المدخل</th><td><span class="lat">Excel (.xlsx, .csv)</span></td></tr>
     <tr><th>المخرج</th><td><span class="lat">Shapefile</span> في <span class="lat">ZIP</span> لو فيه إحداثيات، أو جداول <span class="lat">DBF</span> في <span class="lat">ZIP</span> لو مفيش</td></tr>
-    <tr><th>الإسقاط</th><td><span class="lat">WGS 1984 (EPSG:4326)</span> للنقاط</td></tr>
+    <tr><th>الإسقاط</th><td><span class="lat">WGS 1984 (EPSG:4326)</span> للدرجات، أو نفس <span class="lat">WGS 1984 / UTM</span> بالمتر</td></tr>
   </table>
   </div>
 
@@ -1014,7 +1014,7 @@ function buildFeatures(){
     if (!g){ g = { key, parts: [], lastRow: -10, row: r }; groups.set(key, g); }
     /* الصفوف المتقطعة تبقى أجزاء منفصلة، مش حلقة واحدة ملخبطة */
     if (!g.parts.length || i !== g.lastRow + 1) g.parts.push([]);
-    g.parts[g.parts.length - 1].push([lon, lat]);
+    g.parts[g.parts.length - 1].push(state.mode === "utm" ? [lon, lat, a, b] : [lon, lat]);
     g.lastRow = i;
   });
   return { groups, skipped };
@@ -1039,7 +1039,8 @@ function featureRecords(){
   const out = [], bad = [];
   for (const g of state.features){
     const parts = [];
-    for (const p of g.parts){
+    for (const raw of g.parts){
+      const p = projectedSource() ? raw.map(v => [v[2], v[3]]) : raw;
       if (state.geom === "poly"){
         const ring = closeRing(p);
         if (ring.length < 4){ bad.push({ key: g.key, reason: "أقل من ٣ رؤوس، مش ممكن تبقى مضلع" }); continue; }
@@ -1610,7 +1611,7 @@ function render(){
   const src = asking
     ? "النطاق لسه مش متحدد"
     : (mode === "utm"
-        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>`
+        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، الإحداثيات بالمتر من غير تحويل <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>`
         : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`);
   rep.innerHTML = `
   <section class="card">
@@ -1618,8 +1619,8 @@ function render(){
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
     <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
-      <span class="srs-k">الإسقاط</span>
-      <span class="srs-v">WGS 1984 · EPSG:4326</span>
+      <span class="srs-k">إسقاط الملف الناتج</span>
+      <span class="srs-v">${asking ? "لسه مش متحدد" : outputLabel()}</span>
       <span class="srs-n">${src}</span>
     </div>
     ${noteBlock()}
@@ -1698,7 +1699,7 @@ function computePoints(){
       if (lat < -90 || lat > 90){ skipped.push({ row: rowNo, reason: "خط العرض خارج المدى (-90 إلى 90)" }); return; }
       if (lon < -180 || lon > 180){ skipped.push({ row: rowNo, reason: "خط الطول خارج المدى (-180 إلى 180)" }); return; }
     }
-    const rec = { lon, lat, label: state.labelCol >= 0 ? r[state.labelCol] : "", row: r };
+    const rec = { lon, lat, sourceX: a, sourceY: b, label: state.labelCol >= 0 ? r[state.labelCol] : "", row: r };
     pts.push(rec);
   });
   state.points = pts;
@@ -1766,6 +1767,16 @@ function download(blob, name){
 const WGS84_WKT = 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
 
 /* حقول المضلع/الخط: من أول صف في كل مجموعة، من غير أعمدة الإحداثيات */
+function projectedSource(){ return (state.srcMode || state.mode) === "utm"; }
+function zoneName(){ return `${state.zone}${state.south ? "S" : "N"}`; }
+function outputEpsg(){ return projectedSource() ? (state.south ? 32700 : 32600) + state.zone : 4326; }
+function outputWkt(){
+  if (!projectedSource()) return WGS84_WKT;
+  return `PROJCS["WGS_1984_UTM_Zone_${zoneName()}",${WGS84_WKT},PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",${state.south ? "10000000.0" : "0.0"}],PARAMETER["Central_Meridian",${centralMeridian(state.zone)}.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]`;
+}
+function outputLabel(){
+  return projectedSource() ? `WGS 1984 / UTM ${zoneName()} · EPSG:${outputEpsg()}` : "WGS 1984 · EPSG:4326";
+}
 function featureFields(){
   const skip = new Set([state.mode === "utm" ? state.east : state.lon,
                         state.mode === "utm" ? state.north : state.lat]);
@@ -1829,9 +1840,9 @@ function renderFeatures(){
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
     <p class="lead">${records.length ? `قرأ ${ar(records.length)} ${kind}` : "مفيش مجموعات صالحة في الملف"}${bad.length ? ` · تجاهل ${ar(bad.length)} مجموعة` : ""}</p>
     <div class="srs">
-      <span class="srs-k">الإسقاط</span>
-      <span class="srs-v">WGS 1984 · EPSG:4326</span>
-      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
+      <span class="srs-k">إسقاط الملف الناتج</span>
+      <span class="srs-v">${outputLabel()}</span>
+      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، الإحداثيات بالمتر من غير تحويل <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
     </div>
     ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
     ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}
@@ -1860,7 +1871,7 @@ function exportGeom(){
     [base + ".shp", shp],
     [base + ".shx", shx],
     [base + ".dbf", dbf],
-    [base + ".prj", enc.encode(WGS84_WKT)],
+    [base + ".prj", enc.encode(outputWkt())],
     [base + ".cpg", enc.encode("UTF-8")]
   ]);
   download(blob, base + "_shp.zip");
@@ -1873,14 +1884,15 @@ function exportShp(){
     for (const f of state.fields) o[f.name] = p.row[f.col];
     return o;
   });
-  const { shp, shx } = buildShp(state.points);
+  const { shp, shx } = buildShp(projectedSource()
+    ? state.points.map(p => ({lon: p.sourceX, lat: p.sourceY})) : state.points);
   const dbf = buildDbf(state.fields, rows);
   const enc = new TextEncoder();
   const blob = makeZip([
     [base + ".shp", shp],
     [base + ".shx", shx],
     [base + ".dbf", dbf],
-    [base + ".prj", enc.encode(WGS84_WKT)],
+    [base + ".prj", enc.encode(outputWkt())],
     [base + ".cpg", enc.encode("UTF-8")]
   ]);
   download(blob, base + "_shp.zip");
@@ -2054,7 +2066,7 @@ async function useSheets(meta){
     meta.coordPair = state.mode === "utm"
       ? `E ${headers[state.east]} / N ${headers[state.north]} (UTM ${state.zone}${state.south?"S":"N"})`
       : `${headers[state.lon]} / ${headers[state.lat]}`;
-    meta.epsg = state.mode === "utm" ? `4326 من ${state.zone}${state.south?"S":"N"}` : "4326";
+    meta.epsg = state.mode === "utm" ? String(outputEpsg()) : "4326";
     meta.rowsRead = body.length;
   } else {
     const first = infos[0];

@@ -304,6 +304,7 @@
   }
   #report:empty, #result:empty{display:none}
   main:has(> #report:empty) > .bar{display:none}
+  .pkg-name{font-size:12.5px;color:var(--muted);margin:2px 0 10px;overflow-wrap:anywhere}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317506b'/%3E%3Cpath d='M16 7l7 4v9l-7 4-7-4v-9z' fill='%23ffffff' opacity='.92'/%3E%3C/svg%3E">
 </head>
@@ -1622,7 +1623,7 @@ async function handleZip(buffer, name){
       }
     }
     const top=document.createElement("section");top.className="card";
-    top.innerHTML=`<h2>ملخص طبقات الحزمة</h2><p class="hint"><bdi>${esc(name)}</bdi></p><p class="verdict ${errors?"bad":warnings?"warn":"ok"}">عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.</p><table><thead><tr><th>الطبقة</th><th>الهندسة</th><th>عدد الأشكال</th><th>الإسقاط</th><th>النتيجة</th></tr></thead><tbody>${inventory.map(x=>`<tr><td><bdi>${esc(x.key)}</bdi></td><td>${esc(x.type)}</td><td>${x.rec}</td><td><bdi>${esc(x.crs)}</bdi></td><td><span class="pill ${x.status}">${x.status==="bad"?"خطأ":x.status==="warn"?"تنبيه":"سليم"}</span></td></tr>`).join("")}</tbody></table>`;
+    top.innerHTML=`<h2>ملخص طبقات الحزمة</h2><p class="pkg-name"><bdi>${esc(name)}</bdi></p><p class="verdict ${errors?"bad":warnings?"warn":"ok"}">عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.</p><table><thead><tr><th>الطبقة</th><th>الهندسة</th><th>عدد الأشكال</th><th>الإسقاط</th><th>النتيجة</th></tr></thead><tbody>${inventory.map(x=>`<tr><td><bdi>${esc(x.key)}</bdi></td><td>${esc(x.type)}</td><td>${x.rec}</td><td><bdi>${esc(x.crs)}</bdi></td><td><span class="pill ${x.status}">${x.status==="bad"?"خطأ":x.status==="warn"?"تنبيه":"سليم"}</span></td></tr>`).join("")}</tbody></table>`;
     const fixNote=document.createElement("p");fixNote.className="hint noprint";fixNote.textContent="للتصليح، ارفع الطبقة لوحدها في ZIP مستقل.";
     rep.replaceChildren(top,wrap,fixNote);
     addPrintBar(rep);
@@ -1699,4 +1700,4 @@ function wire(){
 wire();
 </script>
 </body>
-    </html>
+  </html>

@@ -863,7 +863,16 @@ const add = (level, text) => issues.push({ level, text });
 
 /* ---------- حالة القراءة ---------- */
 const tick = () => new Promise(r => setTimeout(r, 0));
+function keepButtons(){
+  const bar = document.querySelector(".bar");
+  if (!bar) return;
+  for (const id of ["printBtn", "resetBtn"]){
+    const b = document.getElementById(id);
+    if (b) bar.appendChild(b);
+  }
+}
 function renderProgress(name, text){
+  keepButtons();
   const rep = document.getElementById("report");
   rep.innerHTML = `
   <section class="card">
@@ -917,8 +926,9 @@ async function handleZip(buffer, name){
   progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
   renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
-  document.getElementById("printBtn").disabled = false;
-  document.getElementById("resetBtn").disabled = false;
+  const pb = document.getElementById("printBtn"), rb = document.getElementById("resetBtn");
+  if (pb) pb.disabled = false;
+  if (rb) rb.disabled = false;
 }
 
 function wire(){

@@ -987,6 +987,7 @@ const add = (level, text) => issues.push({ level, text });
     add("warn", "لا يوجد ملف ⁦.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁦ArcGIS⁩.");
 
   // الإسقاط
+  let projStateKind = "ok";
   if (prj && !prj.valid){
     add("bad", "ملف ⁦.prj⁩ مش مفهوم: مش فيه تعريف إسقاط مقروء، فالأداة مش عارفة الإحداثيات بنظام إيه. حدّد الإسقاط من ArcGIS (Define Projection).");
   } else if (prj){
@@ -1000,10 +1001,14 @@ const add = (level, text) => issues.push({ level, text });
       const b = shp.bbox;
       const degLike = Math.abs(b[0]) <= 180 && Math.abs(b[2]) <= 180 && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
       const metLike = Math.max(Math.abs(b[0]), Math.abs(b[2]), Math.abs(b[1]), Math.abs(b[3])) >= 10000;
-      if (prj.isProjected && degLike)
+      if (prj.isProjected && degLike){
+        projStateKind = "mismatch";
         add("bad", "الأرقام في الملف بالدرجات، بس ملف ⁦.prj⁩ بيقول إسقاط UTM بالأمتار؛ الطبقة هتقع في مكان غلط في ArcGIS.");
-      if (!prj.isProjected && metLike)
+      }
+      if (!prj.isProjected && metLike){
+        projStateKind = "mismatch";
         add("bad", "الأرقام في الملف كبيرة (متر)، بس ملف ⁦.prj⁩ بيقول إسقاط جغرافي بالدرجات؛ الطبقة هتقع في مكان غلط في ArcGIS.");
+      }
       /* النطاق المعلن: لو الأرقام بتطلع برّه مداه، غالبًا النطاق غلط */
       const uz = utmZoneOf(prj);
       if (prj.isProjected && uz && !degLike){
@@ -1015,8 +1020,17 @@ const add = (level, text) => issues.push({ level, text });
       }
     }
   } else {
+    projStateKind = "none";
     add("bad", "لا يوجد ملف ⁦.prj⁩؛ الملف بلا إسقاط معرّف.");
   }
+  if (prj && !prj.valid) projStateKind = "none";
+  /* حالة الإسقاط أول حاجة في التقرير: ناقص تعريف ولا معلن غلط؟ لكل واحدة تصحيح مختلف */
+  if (projStateKind === "none")
+    issues.unshift({ level: "bad", text: "حالة الإسقاط: غير معرّف. الإحداثيات نفسها مش متغيّرة؛ المطلوب تعريف الإسقاط (Define Projection) من غير أي تحويل، والأرقام بتفضل زي ما هي." });
+  else if (projStateKind === "mismatch")
+    issues.unshift({ level: "bad", text: "حالة الإسقاط: معلن في .prj لكن الأرقام تخالفه. ده مش تعريف ناقص: الملف محتاج تحويل إحداثيات (Project)، والأرقام هتتغيّر. تعريف الإسقاط على حاله مش هيصلّحه." });
+  else
+    issues.unshift({ level: "ok", text: "حالة الإسقاط: معلن في .prj ومطابق للأرقام." });
 
   // الطبقة الفاضية
   if (shp && !shp.features.length)
@@ -1098,6 +1112,7 @@ const add = (level, text) => issues.push({ level, text });
     if (t.includes("غير موجود") && t.includes(".cpg")) return "ناقص ملف \u2066.cpg\u2069";
     if (t.includes("غير موجود") && t.includes(".prj")) return "ناقص ملف \u2066.prj\u2069";
     if (t.includes("غير موجود") && t.includes(".shx")) return "ناقص ملف \u2066.shx\u2069";
+    if (t.includes("حالة الإسقاط")) return null;
     if (t.includes("غير موجود") && t.includes(".dbf")) return "ناقص ملف \u2066.dbf\u2069";
     if (t.includes("غير موجود") && t.includes(".shp")) return "ناقص ملف \u2066.shp\u2069";
     if (t.includes(".cpg")) return "ملف \u2066.cpg\u2069 ناقص أو مش مقروء";

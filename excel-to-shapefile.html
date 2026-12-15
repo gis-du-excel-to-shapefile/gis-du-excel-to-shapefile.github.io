@@ -283,6 +283,10 @@
   #result .srs{display:flex}
   #result .hint{display:block}
   #result #mapWrap{display:block}
+  .ask{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}
+  .ask figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff}
+  .ask figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:6px}
+  #result .swap button.zoneBtn{margin-inline-start:8px}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317506b'/%3E%3Cpath d='M16 7l7 4v9l-7 4-7-4v-9z' fill='%23ffffff' opacity='.92'/%3E%3C/svg%3E">
 </head>
@@ -548,6 +552,14 @@ function inEgypt(lon, lat){
   }
   return false;
 }
+
+/* كثافة العمران: خلايا 0.25° من GeoNames، للتفرقة بين نطاقين الاتنين على أرض مصر */
+const EGY_DENS = new Map([[132,2],[152,17],[184,8],[203,1],[237,4],[238,3],[239,4],[268,2],[290,1],[292,4],[344,5],[345,4],[356,24],[397,6],[449,3],[501,4],[511,2],[553,92],[605,124],[606,4],[612,2],[614,1],[615,1],[648,12],[657,20],[658,9],[700,3],[709,67],[714,1],[752,7],[758,1],[760,55],[761,28],[763,1],[765,1],[769,12],[797,17],[798,1],[804,72],[805,1],[811,6],[812,119],[820,1],[849,7],[850,2],[851,2],[856,7],[863,18],[864,191],[871,1],[872,1],[914,2],[915,1],[916,55],[917,96],[918,1],[965,23],[966,171],[967,102],[968,87],[969,54],[975,17],[1012,1],[1014,2],[1016,14],[1017,137],[1018,29],[1026,2],[1067,42],[1068,227],[1069,13],[1077,26],[1119,236],[1120,59],[1126,1],[1129,9],[1157,8],[1169,2],[1170,136],[1171,101],[1179,1],[1181,2],[1220,7],[1221,130],[1222,76],[1224,1],[1230,1],[1232,13],[1233,47],[1272,28],[1273,172],[1274,1],[1284,1],[1324,29],[1325,114],[1339,23],[1368,2],[1376,62],[1377,102],[1387,1],[1388,23],[1391,2],[1418,1],[1421,19],[1422,1],[1428,107],[1429,99],[1438,23],[1439,1],[1443,10],[1479,1],[1480,105],[1481,108],[1484,1],[1492,1],[1493,14],[1530,1],[1532,11],[1533,214],[1534,18],[1542,1],[1548,1],[1563,1],[1564,22],[1565,1],[1584,64],[1585,167],[1586,235],[1592,23],[1594,1],[1595,2],[1600,9],[1615,1],[1635,7],[1636,272],[1637,274],[1638,115],[1639,25],[1645,2],[1652,1],[1653,4],[1671,1],[1689,29],[1690,20],[1691,97],[1693,1],[1695,45],[1696,1],[1703,1],[1741,1],[1742,126],[1743,165],[1747,3],[1748,94],[1752,1],[1793,5],[1794,933],[1795,810],[1796,53],[1797,5],[1799,5],[1800,13],[1808,1],[1832,1],[1842,3],[1843,29],[1844,30],[1845,305],[1846,349],[1847,195],[1848,201],[1849,6],[1851,34],[1854,1],[1857,1],[1892,1],[1893,4],[1894,38],[1895,11],[1896,81],[1897,322],[1898,409],[1899,444],[1900,759],[1901,330],[1902,86],[1903,77],[1904,2],[1908,1],[1911,2],[1937,1],[1940,2],[1941,11],[1942,2],[1943,32],[1944,99],[1945,86],[1946,125],[1947,123],[1948,570],[1949,219],[1950,400],[1951,326],[1952,399],[1953,415],[1954,73],[1955,29],[1956,1],[1957,3],[1962,2],[1963,5],[1986,1],[1987,2],[1988,2],[1989,3],[1990,1],[1991,20],[1996,9],[1997,383],[1998,285],[1999,535],[2000,456],[2001,462],[2002,340],[2003,382],[2004,336],[2005,334],[2006,84],[2007,74],[2008,2],[2009,6],[2010,35],[2011,2],[2013,63],[2014,60],[2031,1],[2033,1],[2034,1],[2035,5],[2036,19],[2037,3],[2038,51],[2049,4],[2050,56],[2051,219],[2052,166],[2053,137],[2054,223],[2055,174],[2056,309],[2057,127],[2058,5],[2059,186],[2066,23],[2082,16],[2084,1],[2085,22],[2086,5],[2087,3],[2102,1],[2105,41],[2106,72],[2107,1],[2109,36]]);
+function densityAt(lon, lat){
+  const ci = Math.floor((lon - 24.5) / 0.25), ri = Math.floor((lat - 21.5) / 0.25);
+  if (ci < 0 || ci >= 52 || ri < 0 || ri >= 44) return 0;
+  return EGY_DENS.get(ri * 52 + ci) || 0;
+}
 function regionFit(vals){
   const v = vals.filter(x => isFinite(x));
   if (!v.length) return { lon:false, lat:false, sane:false };
@@ -602,7 +614,7 @@ function detectAll(headers, rows){
   if (mode === "utm"){
     const z = pickZone(rows, utm.e, utm.n);
     return { mode: "utm", east: utm.e, north: utm.n, lon: -1, lat: -1,
-             zone: z.zone, south: false, zoneOutside: z.outside, axis: "ok" };
+             zone: z.zone, south: false, zoneOutside: z.outside, ask: z.ask || null, axis: "ok" };
   }
   if (mode === "latlon"){
     const num = i => rows.map(r => Number(String(r[i] ?? "").replace(/,/g, "")));
@@ -616,25 +628,30 @@ function detectAll(headers, rows){
   return { mode: "none" };
 }
 
-/* نطاق UTM: بنجرّب 34 و35 و36 و37 وبنختار اللي يحط النقاط جوه حدود مصر، من غير أي تسمية من المستخدم */
+/* نطاق UTM: بنجرّب 34 و35 و36 و37، ونشوف أي نطاق يحط النقاط على أرض مصر */
+let zonePicked = null;   /* النطاق اللي المستخدم اختاره في الجلسة دي */
 function pickZone(rows, eCol, nCol){
   const v = rows.slice(0, 400)
     .map(r => [Number(String(r[eCol] ?? "").replace(/,/g,"")), Number(String(r[nCol] ?? "").replace(/,/g,""))])
     .filter(([e,n]) => isFinite(e) && isFinite(n) && e >= 100000 && e <= 1000000 && n >= 0 && n <= 10000000);
-  if (!v.length) return { zone: 36, outside: true };
-  const share = z => {
-    let hit = 0;
-    for (const [e,n] of v){
-      const ll = utmToLatLon(e, n, z, false);
-      if (inEgypt(ll.lon, ll.lat)) hit++;
-    }
-    return hit / v.length;
-  };
-  const scores = [36, 35, 37, 34].map(z => ({ z, f: share(z) }));
-  const best = Math.max.apply(null, scores.map(s => s.f));
-  if (best < 0.5) return { zone: 36, outside: true };
-  const winners = scores.filter(s => s.f >= best - 1e-9).map(s => s.z);
-  return { zone: winners.indexOf(36) >= 0 ? 36 : winners[0], outside: false };
+  if (!v.length) return { zone: 36, outside: true, ask: null };
+  const ZONES = [36, 35, 37, 34];
+  const onLand = z => v.every(([e,n]) => { const ll = utmToLatLon(e, n, z, false); return inEgypt(ll.lon, ll.lat); });
+  const qual = ZONES.filter(onLand);
+  if (!qual.length) return { zone: 36, outside: true, ask: null };
+  if (qual.length === 1) return { zone: qual[0], outside: false, ask: null };
+  /* أكتر من نطاق على أرض مصر: نميّز بكثافة العمران حوالين النقاط */
+  const score = z => v.reduce((sum, [e,n]) => {
+    const ll = utmToLatLon(e, n, z, false);
+    return sum + densityAt(ll.lon, ll.lat);
+  }, 0);
+  const ranked = qual.map(z => ({ z, s: score(z) })).sort((a, b) => b.s - a.s);
+  if (ranked[0].s > 0 && ranked[0].s >= 5 * ranked[1].s)
+    return { zone: ranked[0].z, outside: false, ask: null };
+  /* الدليل مش قاطع: نستخدم اختيار المستخدم في الجلسة، وإلا نسأل */
+  if (zonePicked !== null && qual.indexOf(zonePicked) >= 0)
+    return { zone: zonePicked, outside: false, ask: null };
+  return { zone: ranked[0].z, outside: false, ask: ranked.slice(0, 2).map(r => r.z).sort((a, b) => a - b) };
 }
 
 /* ============ كتابة Shapefile ============ */
@@ -804,7 +821,7 @@ function niceStep(span){
 }
 
 function drawMap(canvas, pts, opts){
-  const { boundary, labelField, radius, showGrid } = opts;
+  const { boundary, labelField, radius = 4, showGrid = false, outline = false } = opts || {};
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0,0,W,H);
@@ -813,6 +830,7 @@ function drawMap(canvas, pts, opts){
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   const grow = (x,y) => { minX=Math.min(minX,x); maxX=Math.max(maxX,x); minY=Math.min(minY,y); maxY=Math.max(maxY,y); };
   pts.forEach(p => grow(p.lon,p.lat));
+  if (outline) for (const ring of EGY_POLY) for (const [x,y] of ring) grow(x,y);
   if (boundary) boundary.rings.forEach(r => r.forEach(([x,y]) => grow(x,y)));
   if (!isFinite(minX)){ minX=0;maxX=1;minY=0;maxY=1; }
   const cx = (minX+maxX)/2, cy = (minY+maxY)/2;
@@ -822,6 +840,16 @@ function drawMap(canvas, pts, opts){
   const cxPx = pad.l + (W-pad.l-pad.r)/2, cyPx = pad.t + (H-pad.t-pad.b)/2;
   const px = lon => cxPx + (lon-cx)*coslat*scale;
   const py = lat => cyPx - (lat-cy)*scale;
+
+  if (outline){
+    for (const ring of EGY_POLY){
+      ctx.beginPath();
+      ring.forEach(([x,y],i) => i ? ctx.lineTo(px(x),py(y)) : ctx.moveTo(px(x),py(y)));
+      ctx.closePath();
+      ctx.fillStyle = "#f2f5f7"; ctx.fill();
+      ctx.strokeStyle = "#c3ced5"; ctx.lineWidth = 1; ctx.stroke();
+    }
+  }
 
   if (boundary){
     ctx.lineWidth = 1.1; ctx.strokeStyle = "#8a8f94"; ctx.fillStyle = "rgba(138,143,148,0.10)";
@@ -894,7 +922,7 @@ function drawMap(canvas, pts, opts){
 /* ============ الحالة والتقرير ============ */
 const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
                 mode: "latlon", zone: 36, south: false, zoneOutside: false, axis: "ok",
-                labelCol: -1, radius: 4, meta: {}, log: [] };
+                ask: null, labelCol: -1, radius: 4, meta: {}, log: [] };
 
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
@@ -932,12 +960,36 @@ function noteBlock(){
   return "";
 }
 
+function askBlock(){
+  const zs = state.ask || [];
+  const names = zs.map(z => `<span class="lat">${z}N</span>`).join(" أو ");
+  const btns = zs.map(z => `<button class="zoneBtn" data-z="${z}"><span class="lat">${z}N</span></button>`).join("");
+  const figs = zs.map((z, i) => `<figure><canvas id="ask${i}" width="430" height="320"></canvas><figcaption><span class="lat">UTM ${z}N</span></figcaption></figure>`).join("");
+  return `<div class="swap"><span>الأرقام لوحدها مش بتقول النطاق: النقاط تنفع ${names}. اختار واحد:</span>${btns}</div>
+  <div class="ask">${figs}</div>`;
+}
+
+function pointsForZone(z){
+  const out = [];
+  for (const r of state.rows){
+    const e = Number(String(r[state.east] ?? "").replace(/,/g,""));
+    const n = Number(String(r[state.north] ?? "").replace(/,/g,""));
+    if (!isFinite(e) || !isFinite(n) || e < 100000 || e > 1000000 || n < 0 || n > 10000000) continue;
+    const ll = utmToLatLon(e, n, z, false);
+    out.push({ lon: ll.lon, lat: ll.lat, label: "", row: r });
+  }
+  return out;
+}
+
 function render(){
   const rep = document.getElementById("result");
   const { points, skipped, mode } = state;
-  const src = mode === "utm"
-    ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات`
-    : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`;
+  const asking = !!(state.ask && state.ask.length > 1);
+  const src = asking
+    ? "النطاق لسه مش متحدد"
+    : (mode === "utm"
+        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span> اتحوّل لدرجات`
+        : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`);
   rep.innerHTML = `
   <section class="card">
     <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
@@ -949,12 +1001,28 @@ function render(){
     </div>
     ${noteBlock()}
     ${skipBlock(skipped)}
-    <div class="row"><button id="shpBtn" class="primary big"${points.length ? "" : " disabled"}>حمّل Shapefile</button></div>
+    ${asking
+      ? askBlock()
+      : `<div class="row"><button id="shpBtn" class="primary big"${points.length ? "" : " disabled"}>حمّل Shapefile</button></div>
     <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
-    <div id="mapWrap"><canvas id="map" width="900" height="470"></canvas></div>
+    <div id="mapWrap"><canvas id="map" width="900" height="470"></canvas></div>`}
   </section>
 `;
-  if (points.length) drawMap(document.getElementById("map"), state.points, { radius: 4, showGrid: true });
+  if (asking){
+    (state.ask || []).forEach((z, i) => {
+      const cv = document.getElementById("ask" + i);
+      if (cv) drawMap(cv, pointsForZone(z), { radius: 5, outline: true });
+    });
+    document.querySelectorAll(".zoneBtn").forEach(b => {
+      b.onclick = () => {
+        zonePicked = parseInt(b.getAttribute("data-z"), 10);
+        state.ask = null; state.zone = zonePicked; state.zoneOutside = false;
+        computePoints(); buildFields(); render();
+      };
+    });
+  } else if (points.length){
+    drawMap(document.getElementById("map"), state.points, { radius: 4, showGrid: true });
+  }
   const sb = document.getElementById("swapBtn");
   if (sb) sb.onclick = () => {
     const t = state.lon; state.lon = state.lat; state.lat = t;
@@ -962,7 +1030,7 @@ function render(){
   };
   const sBtn = document.getElementById("shpBtn");
   if (sBtn) sBtn.onclick = exportShp;
-  setStatus(state.fileName || "—", state.points.length, points.length ? "جاهز" : "—");
+  setStatus(state.fileName || "—", state.points.length, asking ? "اختار النطاق" : (points.length ? "جاهز" : "—"));
 }
 
 function computePoints(){
@@ -1118,11 +1186,12 @@ async function handleFile(file){
   state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
   state.axis = det.axis || "ok";
   state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
+  state.ask = det.ask || null;
   /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
   const zHint = (String(file.name) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
   if (det.mode === "utm" && zHint){
     const z = parseInt(zHint[1], 10);
-    if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; }
+    if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
   }
   state.labelCol = -1; state.radius = 4;
   buildFields();

@@ -1525,7 +1525,7 @@ function sourceNotes(){
   if(state.mixed) notes.push("الملف فيه صفوف بالمتر وصفوف بالدرجات. الناتج بنظام واحد بس؛ راجع الصفوف المستبعدة وحوّلها في ملف منفصل.");
   if(state.headingMismatch) notes.push(state.srcMode==="utm"?"أسماء العمودين بتوحي بدرجات، لكن الأرقام بالمتر فاتفحصت على إنها UTM.":"العناوين مكتوبة Easting وNorthing، لكن القيم درجات. اتقرت كخط طول وخط عرض بالترتيب ده.");
   if(state.candidates.find(d=>d.z===state.zone)?.coastal || state.candidates.find(d=>d.z===state.zone)?.land < state.candidates.find(d=>d.z===state.zone)?.hits) notes.push("فيه نقاط جنب الحدود أو الساحل على النطاق ده. راجع مكانها على طبقة مرجعية قبل استخدام الناتج.");
-  if(state.egyptChosen && state.zone) notes.push(`النطاق ${state.zone}N مفترض لأن النقط جوه مصر — غيّره لو ملف المصدر بنطاق تاني.`);
+  if(state.egyptChosen && state.zone) notes.push(`النطاق ${state.zone}N مفترض لأن النقط جوه مصر — غيّره لو ملف المصدر بنطاق تاني.${state.otherLandFit?` نفس الأرقام بتطلع كمان على ${ar(state.otherLandFit)} نطاق في بلاد تانية، فلو البيانات مش من مصر استخدم «غيّر النطاق».`:""}`);
   if(state.filenameMismatch) notes.push("اسم الملف بيوحي بالدرجات، لكن قيم الإحداثيات بالمتر. اسم الملف مش تعريف إسقاط.");
   return notes.map(t=>`<p class="hint">${esc(t)}</p>`).join("");
 }
@@ -2118,11 +2118,13 @@ async function useSheets(meta){
     state.zoneHintConflict=!!hinted && !state.candidates.some(d=>d.z===hinted);
     if(det.mode==="utm" && state.candidates.length){
       const insideEgypt=state.candidates.filter(d=>d.egypt===d.total).sort((a,b)=>a.z-b.z);
-      state.egyptChosen=insideEgypt.length>0;
+      const onlyEgypt=insideEgypt.length>0;
+      state.egyptChosen=onlyEgypt;
+      state.otherLandFit=state.candidates.filter(d=>d.land===d.total&&d.egypt!==d.total).length;
       state.egyptOptions=insideEgypt;
       state.otherOptions=state.candidates.filter(d=>d.egypt!==d.total);
       if(state.candidates.some(d=>d.z===zonePicked)) state.zone=zonePicked;
-      else if(insideEgypt.length && !state.zoneHintConflict) state.zone=(insideEgypt.find(d=>d.z===36)||insideEgypt[0]).z;
+      else if(onlyEgypt && !state.zoneHintConflict) state.zone=(insideEgypt.find(d=>d.z===36)||insideEgypt[0]).z;
       else{
         state.ask=insideEgypt.length?insideEgypt:state.candidates;state.mode="askzone";render();return;
       }

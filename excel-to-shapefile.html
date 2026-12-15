@@ -360,7 +360,7 @@
 </main>
 
 <footer><span class="foot-full">إعداد: محمود طارق سعيد — المستوى الرابع، برنامج نظم المعلومات الجغرافية، كلية الآداب، جامعة دمياط</span><span class="foot-short">إعداد: محمود طارق سعيد — نظم المعلومات الجغرافية، آداب دمياط</span></footer>
-<div id="statusbar"><span id="sbFile">—</span><span id="sbPts"><span class="lat">0 pts</span></span><span class="st" id="sbState">جاهز</span></div>
+<div id="statusbar"><bdi id="sbFile">—</bdi><span id="sbPts"></span><span class="st" id="sbState">جاهز</span></div>
 
 <script>
 "use strict";
@@ -375,10 +375,10 @@ const SKIP = {
    "أرقام الشرق والشمال مش في مدى نطاق UTM المكتوب.",
    "تأكد إن العمودين شرق وشمال مش متبدلين، أو صحح الرقم في الإكسيل."],
  "خط العرض خارج المدى (-90 إلى 90)": ["خط العرض خارج النطاق",
-   "خط العرض من -٩٠ إلى ٩٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
+   "خط العرض من -90 إلى 90، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
    "صحح الرقم في الإكسيل."],
  "خط الطول خارج المدى (-180 إلى 180)": ["خط الطول خارج المدى",
-   "خط الطول من -١٨٠ إلى ١٨٠، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
+   "خط الطول من -180 إلى 180، والرقم ده برّه المدى. غالبًا العمودين متبدلين.",
    "صحح الرقم في الإكسيل."]
 };
 const skipBlock = (list) => {
@@ -396,6 +396,20 @@ const skipBlock = (list) => {
 
 /* أرقام غربية: الأرقام العربية-الهندية بتتلخبط مع الحروف في العرض (٥ بتشبه هـ) */
 const ar = n => Number(n).toLocaleString("en-US");
+const countForms = {
+  point:["نقطة","نقطتين","نقاط","واحدة"], line:["خط","خطين","خطوط","واحد"],
+  polygon:["مضلع","مضلعين","مضلعات","واحد"], ring:["حلقة","حلقتين","حلقات","واحدة"],
+  record:["سجل","سجلين","سجلات","واحد"], shape:["شكل","شكلين","أشكال","واحد"],
+  row:["صف","صفين","صفوف","واحد"], group:["مجموعة","مجموعتين","مجموعات","واحدة"],
+  field:["حقل","حقلين","حقول","واحد"], vertex:["رأس","رأسين","رؤوس","واحد"],
+  segment:["مقطع","مقطعين","مقاطع","واحد"], pair:["زوج","زوجين","أزواج","واحد"],
+  entry:["مدخل","مدخلين","مداخل","واحد"], table:["جدول","جدولين","جداول","واحد"]
+};
+function qty(n,kind){
+  const [one,two,many,unit]=countForms[kind];
+  return n===1 ? one+" "+unit : n===2 ? two : `${Number(n).toLocaleString("en-US")} ${n>=3&&n<=10?many:one}`;
+}
+
 const fmt = (n,d=0) => Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
 const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -1136,7 +1150,7 @@ function featureRecords(){
       const p = projectedSource() ? raw.map(v => [v[2], v[3]]) : raw;
       if (state.geom === "poly"){
         const ring = closeRing(p);
-        if (new Set(p.map(v => `${v[0]},${v[1]}`)).size < 3 || ring.length < 4){ bad.push({ key: g.key, reason: "أقل من ٣ رؤوس، مش ممكن تبقى مضلع" }); continue; }
+        if (new Set(p.map(v => `${v[0]},${v[1]}`)).size < 3 || ring.length < 4){ bad.push({ key: g.key, reason: "أقل من 3 رؤوس، مش ممكن تبقى مضلع" }); continue; }
         parts.push(ring);
       } else {
         if (p.length < 2){ bad.push({ key: g.key, reason: "أقل من رأسين، مش ممكن تبقى خط" }); continue; }
@@ -1438,7 +1452,7 @@ const state = { headers: [], rows: [], points: [], skipped: [], fields: [],
 function setStatus(file, n, stateText){
   const f = document.getElementById("sbFile"), p = document.getElementById("sbPts"), t = document.getElementById("sbState");
   if (f) f.textContent = file;
-  if (p) p.textContent = n + " pts";
+  if (p) p.textContent = n ? qty(n, state.mode === "features" ? (state.geom === "poly" ? "polygon" : "line") : "point") : "";
   if (t) t.textContent = stateText;
 }
 
@@ -1555,11 +1569,11 @@ function renderProgress(name, text){
       <div class="prog-txt">
         <p class="prog-count" id="progCount">…</p>
         <p class="hint" id="progStep">${text}</p>
-        <p class="hint" id="progWarn"></p>
         <div class="pbar"><span></span></div>
       </div>
     </div>
     <div class="row"><button id="cancelBtn" class="cancelBtn">إلغاء</button></div>
+    <p class="hint" id="progWarn"></p>
   </section>
 `;
 }
@@ -1634,7 +1648,7 @@ async function progReadPoints(){
         }
       }
     }
-    progCount(ar(valid) + (valid === 1 ? " نقطة" : " نقطة"));
+    progCount(qty(valid,"point"));
     await tick();
     checkCancel();
   }
@@ -1689,7 +1703,7 @@ function renderTables(){
     <h2>الملف جاهز</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
     <p class="lead">مفيش إحداثيات في الملف، فطلع جدول <span class="lat">DBF</span> يفتح في <span class="lat">ArcGIS</span></p>
-    <p class="hint">${ar(state.sheets.length)} ${state.sheets.length === 1 ? "جدول" : "جداول"}: ${names}</p>
+    <p class="hint">${qty(state.sheets.length,"table")}: ${names}</p>
     <div class="row"><button id="tblBtn" class="primary big">حمّل ZIP (DBF + CSV)</button></div>
     <p class="hint">لكل ورقة: <span class="lat">.dbf</span> و <span class="lat">.csv</span> و <span class="lat">.cpg</span> · <span class="lat">UTF-8</span> · كل الصفوف والأعمدة زي الملف</p>
   </section>
@@ -1717,7 +1731,7 @@ function render(){
   <section class="card">
     <h2>${asking ? "النطاق محتاج تأكيد" : points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
-    <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + ar(skipped.length) + " صف" : ""}</p>
+    <p class="lead">${points.length ? "قرأ " + qty(points.length,"point") : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + qty(skipped.length,"row") : ""}</p>
     <div class="srs">
       <span class="srs-k">إسقاط الملف الناتج</span>
       <span class="srs-v">${asking ? "لسه مش متحدد" : outputLabel()}</span>
@@ -1784,14 +1798,14 @@ function computePoints(){
       if (!inBox(lat, EGY.lat[0], EGY.lat[1])){
         skipped.push({ row: rowNo,
           title: "قيمة خارج المدى: " + String(r[latCol] ?? "").trim() + " في عمود العرض",
-          why: "خط العرض داخل مصر بين ٢٢ و٣٢، والرقم ده برّه النطاق.",
+          why: "خط العرض داخل مصر بين 22 و32، والرقم ده برّه النطاق.",
           how: "صحّح الرقم في الإكسل." });
         return;
       }
       if (!inBox(lon, EGY.lon[0], EGY.lon[1])){
         skipped.push({ row: rowNo,
           title: "قيمة خارج المدى: " + String(r[lonCol] ?? "").trim() + " في عمود الطول",
-          why: "خط الطول داخل مصر بين ٢٤ و٣٧، والرقم ده برّه النطاق.",
+          why: "خط الطول داخل مصر بين 24 و37، والرقم ده برّه النطاق.",
           how: "صحّح الرقم في الإكسل." });
         return;
       }
@@ -1819,7 +1833,7 @@ function numericField(values, coordinate = false){
 }
 function fieldRenameNote(){
   const list = state.fields.filter(f => String(f.source).toUpperCase() !== f.name);
-  return list.length ? `<p class="hint">أسماء الحقول اللي اتغيّرت عشان قواعد Shapefile (10 حروف كحد أقصى): ${list.map(f => `<bdi>${esc(f.source)}</bdi> ← <bdi dir="ltr">${esc(f.name)}</bdi>`).join("، ")}.</p>` : "";
+  return list.length ? `<div class="hint">أسماء الحقول اللي اتغيّرت عشان قواعد Shapefile (10 حروف كحد أقصى):<ul>${list.map(f => `<li>الاسم الأصلي: <bdi>${esc(f.source)}</bdi>، الاسم في الناتج: <bdi dir="ltr">${esc(f.name)}</bdi></li>`).join("")}</ul></div>` : "";
 }
 function buildFields(){
   const used = new Set();
@@ -1946,7 +1960,6 @@ function renderGeomAsk(){
 function renderFeatures(){
   const rep = document.getElementById("result");
   const { records, bad } = featureRecords();
-  const kind = state.geom === "poly" ? "مضلع" : "خط";
   const kinds = state.geom === "poly" ? "مضلعات" : "خطوط";
   const w = state.geomFindings || {self:[],overlaps:[],incomplete:false};
   const warning = [
@@ -1959,7 +1972,7 @@ function renderFeatures(){
   <section class="card">
     <h2>${records.length ? (warning.length || bad.length ? "الناتج فيه ملاحظات" : "الملف جاهز") : "الملف مش جاهز"}</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
-    <p class="lead">${records.length ? `قرأ ${ar(records.length)} ${kind}` : "مفيش مجموعات صالحة في الملف"}${bad.length ? ` · تجاهل ${ar(bad.length)} مجموعة` : ""}</p>
+    <p class="lead">${records.length ? `قرأ ${qty(records.length,state.geom === "poly" ? "polygon" : "line")}` : "مفيش مجموعات صالحة في الملف"}${bad.length ? ` · تجاهل ${qty(bad.length,"group")}` : ""}</p>
     <div class="srs">
       <span class="srs-k">إسقاط الملف الناتج</span>
       <span class="srs-v">${outputLabel()}</span>
@@ -1975,7 +1988,7 @@ function renderFeatures(){
   const b = document.getElementById("geomBtn");
   if (b) b.onclick = exportGeom;
   wireZoneSwap();
-  setStatus(state.fileName || "—", records.length, kind);
+  setStatus(state.fileName || "—", records.length, warning.length || bad.length ? "فيه ملاحظات" : records.length ? "جاهز" : "مش جاهز");
 }
 
 function exportGeom(){
@@ -2044,7 +2057,7 @@ async function handleFile(file){
   const isOle = magic[0] === 0xd0 && magic[1] === 0xcf && magic[2] === 0x11 && magic[3] === 0xe0;
   if (isOle || /\.xls$/i.test(file.name)) throw new Error("صيغة .xls القديمة مش مدعومة. احفظ الملف من Excel بصيغة .xlsx أو CSV UTF-8.");
   if (isZip && /\.xlsx$/i.test(file.name)){
-    sheets = await parseXlsxStream(buf, n => progCount(ar(n) + " صف"));
+    sheets = await parseXlsxStream(buf, n => progCount(qty(n,"row")));
     meta.encoding = "⁦UTF-8⁩ داخل ⁦XML⁩";
     meta.sheet = sheets.map(s => s.name).join(" · ");
     logLine("فك ضغط المصنف: " + sheets.length + " ورقة");
@@ -2065,7 +2078,7 @@ async function handleFile(file){
   if (!sheets.length) throw new Error("الملف مفيهوش صفوف.");
   state.sheets = sheets;
   const totalRows = sheets.reduce((n, sh) => n + (sh.rows ? sh.rows.length : 0), 0);
-  if (totalRows > 20000) progWarn(`الملف فيه ${ar(totalRows)} صف، والتحويل ممكن ياخد وقت على جهاز بطيء. سيب الصفحة مفتوحة.`);
+  if (totalRows > 20000) progWarn(`الملف فيه ${qty(totalRows,"row")}، والتحويل ممكن ياخد وقت على جهاز بطيء. سيب الصفحة مفتوحة.`);
   await useSheets(meta);
   document.getElementById("resetBtn").disabled = false;
 }
@@ -2288,4 +2301,4 @@ function wire(){
 wire();
 </script>
 </body>
-    </html>
+                      </html>

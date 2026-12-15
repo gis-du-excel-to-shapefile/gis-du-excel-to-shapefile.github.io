@@ -763,11 +763,15 @@ const add = (level, text) => issues.push({ level, text });
 
   // سبب مختصر تحت الحكم: التنبيه والخطأ لازم يقولوا ليه
   const shortWhy = (t) => {
-    if (t.includes(".cpg")) return "ناقص ملف \u2068.cpg\u2069";
-    if (t.includes(".prj")) return "ناقص ملف \u2068.prj\u2069";
-    if (t.includes(".shx")) return "ناقص ملف \u2068.shx\u2069";
-    if (t.includes(".dbf")) return "ناقص ملف \u2068.dbf\u2069";
-    if (t.includes(".shp")) return "ناقص ملف \u2068.shp\u2069";
+    if (t.includes("بالدرجات، بس ملف") || t.includes("كبيرة (متر)، بس ملف")) return "الأرقام مش مطابقة للإسقاط في \u2068.prj\u2069";
+    if (t.includes("غير موجود") && t.includes(".cpg")) return "ناقص ملف \u2068.cpg\u2069";
+    if (t.includes("غير موجود") && t.includes(".prj")) return "ناقص ملف \u2068.prj\u2069";
+    if (t.includes("غير موجود") && t.includes(".shx")) return "ناقص ملف \u2068.shx\u2069";
+    if (t.includes("غير موجود") && t.includes(".dbf")) return "ناقص ملف \u2068.dbf\u2069";
+    if (t.includes("غير موجود") && t.includes(".shp")) return "ناقص ملف \u2068.shp\u2069";
+    if (t.includes(".cpg")) return "ملف \u2068.cpg\u2069 ناقص أو مش مقروء";
+    if (t.includes(".prj")) return "ملف \u2068.prj\u2069 فيه مشكلة";
+    if (t.includes(".dbf")) return "ملف \u2068.dbf\u2069 فيه مشكلة";
     if (t.includes("حروف عربية")) return "أسماء حقول عربية";
     if (t.includes("أطول من عشرة")) return "اسم حقل أطول من عشرة حروف";
     if (t.includes("مكرّرة") || t.includes("مكررة")) return "حقول مكررة";
@@ -977,4 +981,4 @@ function wire(){
 wire();
 </script>
 </body>
-                 </html>
+      </html>

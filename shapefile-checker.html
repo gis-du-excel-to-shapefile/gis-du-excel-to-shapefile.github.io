@@ -910,7 +910,7 @@ const REM = (t, level) => {
   if (t.includes("مش مقفولة") || t.includes("اتجاهها") || t.includes("مكررة متتالية") || t.includes("بطول صفر")) return ["المشكلة في ترتيب رؤوس الجزء أو في تكرارها.","لو ظهر زر التصليح، الأداة تقدر تعالج السجلات المحددة. لو مش ظاهر، راجع هندسة الجزء يدويًا."];
   if (t.includes("بتتراكب") || t.includes("بيتقاطع مع نفسه")) return ["حدود الشكل أو أكثر من شكل بتتقاطع.","راجع حدود الأشكال في ArcGIS Pro. الأداة مش بتختار حدود بديلة تلقائيًا."];
   if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز 1252 فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
-  if (t.includes("غير موجود") && t.includes(".dbf")) return ["ملف الجدول .dbf هو نص البيانات، ومن غيره ArcGIS مش هيفتح الطبقة.","أعد تصدير الحزمة كاملة من هنا، أو اضغط الملفات الخمسة مع بعض في ZIP واحد."];
+  if (t.includes("غير موجود") && t.includes(".dbf")) return ["ملف .dbf فيه جدول الصفات. من غيره ArcGIS مش هيفتح الطبقة.","أعد تصدير الحزمة كاملة من هنا، أو اضغط الملفات الخمسة مع بعض في ZIP واحد."];
   if (t.includes("غير موجود") && t.includes(".prj")) return ["ملف .prj هو تعريف الإسقاط، ومن غيره ArcGIS مش عارف الإحداثيات بنظام إيه.","أعد التصدير من هنا، والأداة بتكتب .prj مع كل ملف."];
   if (t.includes("غير موجود")) return ["الحزمة ناقصة ملف من ملفات Shapefile الأساسية.","اضغط الملفات الخمسة مع بعض في ZIP واحد وأعد الرفع."];
   if (t.includes("اسم حقل فيه حروف عربية")) return ["Shapefile مش بيقبل أسماء حقول عربية، والأداة بتحوّلها لاتيني لما تحوّل من هنا.","أعد التحويل من هنا، أو غيّر اسم الحقل في ArcGIS لاسم لاتيني قصير."];
@@ -1009,7 +1009,7 @@ const add = (level, text) => issues.push({ level, text });
   const present = Object.keys(files).map(n => n.toLowerCase());
   const need = [".shp", ".shx", ".dbf", ".prj"];
   for (const ext of need) if (!present.includes(base + ext))
-    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁦${ext}⁩ غير موجود${ext === ".dbf" ? "، والجدول هو نص البيانات؛ ArcGIS مش هيفتح الطبقة من غيره" : ""}.`);
+    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁦${ext}⁩ غير موجود${ext === ".dbf" ? "، وهو جدول الصفات اللي ArcGIS بيحتاجه علشان يفتح الطبقة" : ""}.`);
   if (present.includes(base + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
 
   // ترميز الحروف: القيم اللي مش هتعدّي للـ ArcGIS
@@ -1095,7 +1095,7 @@ const add = (level, text) => issues.push({ level, text });
   else if (projStateKind === "mismatch")
     issues.unshift({ level: "bad", text: "حالة الإسقاط: معلن في .prj لكن الأرقام تخالفه. ده مش تعريف ناقص: تأكد الأول من نظام الإحداثيات الفعلي. لو المطلوب إخراج الطبقة في إسقاط مختلف، استخدم Project بعد تصحيح تعريف المصدر؛ التحويل هيغيّر الأرقام." });
   else
-    issues.unshift({ level: "ok", text: "حالة الإسقاط: معلن في ⁦.prj⁩. شكل الأرقام مناسب لوحدات الإسقاط، لكنه ما يثبتش النطاق." });
+    issues.unshift({ level: "ok", text: "الإسقاط معلن في ⁦.prj⁩، والأرقام متوافقة مع وحداته، لكن ده مش إثبات إن النطاق صح." });
 
   // الطبقة الفاضية
   if (shp && !shp.features.length)
@@ -1157,7 +1157,7 @@ const add = (level, text) => issues.push({ level, text });
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
-    add("na", "الفراغات بين المضلعات المتجاورة مش بتتفحص في المتصفح؛ الأداة بتقول التراكب والأشكال الرفيعة.");
+    add("na", "الفاحص بيبلغ عن التراكب والأشكال الرفيعة، لكنه ما بيفحصش الفراغات بين المضلعات المتجاورة.");
   }
 
   const counts2 = {};
@@ -1287,6 +1287,7 @@ const add = (level, text) => issues.push({ level, text });
 }
 function addPrintBar(rep){
   const btn = document.getElementById("printBtn");
+  if (!btn) return;
   const box = document.createElement("div");
   box.className = "printbar noprint";
   const hint = document.createElement("p"); hint.className = "hint";
@@ -1543,6 +1544,8 @@ async function readLayer(files, shpKey){
 }
 
 async function handleZip(buffer, name){
+  keepButtons();
+  const print = document.getElementById("printBtn"); if (print) print.disabled = true;
   document.getElementById("err").textContent = "";
   cancelFlag = false;
   progStep("فك ضغط الحزمة"); await tick();
@@ -1586,7 +1589,7 @@ async function handleZip(buffer, name){
     window.__fixLog = null;
     const rep = document.getElementById("report");
     const dlUrl = window.__fixUrl; window.__fixUrl = null;
-    if (rep) rep.insertAdjacentHTML("afterbegin", `<section class="card"><h2>التقرير بعد التصليح</h2><p class="lead">ده فحص الحزمة المصلّحة <bdi>${esc(fname)}</bdi>، وفي الآخر قايمة اللي اتغيّر فيها بالظبط.</p><div class="row"><a class="dlbtn" href="${dlUrl || "#"}" download="${esc(fname)}">نزّل الحزمة المصلّحة</a></div><ul class="fixlist">${log.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("")}</ul></section>`);
+    if (rep) rep.insertAdjacentHTML("afterbegin", `<section class="card"><h2>التقرير بعد التصليح</h2><p class="lead">ده تقرير فحص الحزمة <bdi>${esc(fname)}</bdi> بعد التصليح. التغييرات مكتوبة تحت.</p><div class="row"><a class="dlbtn" href="${dlUrl || "#"}" download="${esc(fname)}">نزّل الحزمة المصلّحة</a></div><ul class="fixlist">${log.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("")}</ul></section>`);
   } else {
     const plan = planFixes(shp);
     const rep = document.getElementById("report");
@@ -1645,4 +1648,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+                                                      </html>

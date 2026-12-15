@@ -395,9 +395,10 @@ function parseShp(buffer){
   const declaredLen = dv.getInt32(24, false) * 2;
   const shapeType = dv.getInt32(32, true);
   const bbox = [dv.getFloat64(36, true), dv.getFloat64(44, true), dv.getFloat64(52, true), dv.getFloat64(60, true)];
-  const feats = [];
+  const feats = [], recOffsets = [];
   let p = 100;
   while (p + 8 <= buffer.byteLength){
+    recOffsets.push(p);
     const contentLen = dv.getInt32(p + 4, false) * 2;
     const cstart = p + 8;
     const st = dv.getInt32(cstart, true);
@@ -444,7 +445,7 @@ function parseShp(buffer){
     p = cstart + contentLen;
   }
   return { shapeType, shapeTypeName: SHAPE_TYPES[shapeType] || ("نوع غير معروف (" + shapeType + ")"),
-           bbox, features: feats, declaredLen, actualLen: buffer.byteLength };
+           bbox, features: feats, recOffsets, declaredLen, actualLen: buffer.byteLength };
 }
 
 /* ---------- قراءة DBF ---------- */
@@ -535,6 +536,7 @@ function parsePrj(text){
   const unit   = topLevel(text, "UNIT") || pick(/UNIT\s*\[\s*"([^"]+)"/i);
   const primem = pick(/PRIMEM\s*\[\s*"([^"]+)"/i);
   return {
+    valid: !!(projcs || geogcs),
     isProjected: !!projcs,
     name: projcs || geogcs || "غير معروف",
     geogcs, datum, unit, primem,
@@ -735,6 +737,18 @@ function selfCrossings(rings){
   }
   return hits;
 }
+function ringRoles(rings){
+  const roles = rings.map(() => "outer");
+  const order = rings.map((r, i) => ({ i, a: Math.abs(ringArea(r)) })).filter(o => o.a > 0).sort((x, y) => y.a - x.a);
+  if (!order.length) return roles;
+  const outer = order[0].i;
+  rings.forEach((r, i) => {
+    if (i === outer) return;
+    roles[i] = (r.length && pointInRing(r[0], rings[outer])) ? "hole" : "outer";
+  });
+  return roles;
+}
+
 async function analyzeGeometry(shp, onProgress){
   const out = [];
   const feats = shp.features || [];
@@ -759,17 +773,22 @@ async function analyzeGeometry(shp, onProgress){
 
   /* حلقات مش مقفولة واتجاهها */
   if (poly){
-    let open = 0, reversed = 0;
-    for (const f of feats){
-      for (const r of (f.rings || [])){
-        if (r.length < 4) continue;
+    let open = 0, reversedOuter = 0, reversedHole = 0, firstRev = 0;
+    for (let fi = 0; fi < feats.length; fi++){
+      const rings = feats[fi].rings || [];
+      const roles = ringRoles(rings);
+      rings.forEach((r, ri) => {
+        if (r.length < 4) return;
         const first = r[0], last = r[r.length-1];
         if (first[0] !== last[0] || first[1] !== last[1]) open++;
-        if (ringArea(r) > 0) reversed++;
-      }
+        const a = ringArea(r);
+        if (roles[ri] === "outer" && a > 0){ reversedOuter++; if (!firstRev) firstRev = fi + 1; }
+        if (roles[ri] === "hole" && a < 0){ reversedHole++; if (!firstRev) firstRev = fi + 1; }
+      });
     }
     if (open) out.push({ level: "bad", text: `${fmt(open)} حلقة مش مقفولة (أول نقطة مش زي آخر نقطة).` });
-    if (reversed) out.push({ level: "warn", text: `${fmt(reversed)} حلقة اتجاهها عكس عقارب الساعة، والمضلع الخارجي المفروض مع عقارب الساعة.` });
+    if (reversedOuter) out.push({ level: "warn", text: `${fmt(reversedOuter)} حلقة خارجية اتجاهها عكس عقارب الساعة، والمفروض مع عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
+    if (reversedHole) out.push({ level: "warn", text: `${fmt(reversedHole)} حلقة داخلية (فتحة) اتجاهها مع عقارب الساعة، والمفروض عكس عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
   }
 
   /* تقاطع ذاتي داخل الشكل الواحد */
@@ -919,7 +938,8 @@ const add = (level, text) => issues.push({ level, text });
   // ملفات
   const present = Object.keys(files).map(n => n.split("/").pop().toLowerCase());
   const need = [".shp", ".shx", ".dbf", ".prj"];
-  for (const ext of need) if (!present.includes(shpName.toLowerCase() + ext)) add(ext === ".prj" ? "bad" : "warn", `الملف ${shpName}⁨${ext}⁩ غير موجود.`);
+  for (const ext of need) if (!present.includes(shpName.toLowerCase() + ext))
+    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁨${ext}⁩ غير موجود${ext === ".dbf" ? "، والجدول هو نص البيانات؛ ArcGIS مش هيفتح الطبقة من غيره" : ""}.`);
   if (present.includes(shpName.toLowerCase() + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
 
   // ترميز الحروف: القيم اللي مش هتعدّي للـ ArcGIS
@@ -960,14 +980,16 @@ const add = (level, text) => issues.push({ level, text });
     add("warn", "لا يوجد ملف ⁨.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁨ArcGIS⁩.");
 
   // الإسقاط
-  if (prj){
+  if (prj && !prj.valid){
+    add("bad", "ملف ⁨.prj⁩ مش مفهوم: مش فيه تعريف إسقاط مقروء، فالأداة مش عارفة الإحداثيات بنظام إيه. حدّد الإسقاط من ArcGIS (Define Projection).");
+  } else if (prj){
     add("ok", `يوجد ملف ⁨.prj⁩، والإسقاط: ⁨${prj.name}⁩.`);
     if (prj.epsg) add("ok", `رمز ⁨EPSG⁩ المعلن في الملف: ⁨${prj.epsg}⁩.`);
     else add("warn", "ملف ⁨.prj⁩ لا يحمل رمز ⁨EPSG⁩ صريحًا؛ عُرِّف الاسم فقط.");
     if (!prj.isProjected) add("warn", "الإسقاط جغرافي (درجات)؛ قياس المساحات والأطوال به يعطي أرقامًا غير صحيحة.");
     if (prj.unit) add("ok", `وحدة الإحداثيات في الملف: ${prj.unit}.`);
     /* الأرقام نفسها لازم تشبه الإسقاط المعلن */
-    if (shp && shp.bbox){
+    if (shp && shp.bbox && !(shp.bbox[0] === 0 && shp.bbox[1] === 0 && shp.bbox[2] === 0 && shp.bbox[3] === 0) && shp.features.length){
       const b = shp.bbox;
       const degLike = Math.abs(b[0]) <= 180 && Math.abs(b[2]) <= 180 && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
       const metLike = Math.max(Math.abs(b[0]), Math.abs(b[2]), Math.abs(b[1]), Math.abs(b[3])) >= 10000;
@@ -987,6 +1009,42 @@ const add = (level, text) => issues.push({ level, text });
     }
   } else {
     add("bad", "لا يوجد ملف ⁨.prj⁩؛ الملف بلا إسقاط معرّف.");
+  }
+
+  // الطبقة الفاضية
+  if (shp && !shp.features.length)
+    add("bad", "الطبقة فيها 0 شكل: ملف SHP مفيهوش أي سجل هندسي، وArcGIS هيفتحها فاضية.");
+  else if (shp && shp.features.length && shp.features.every(f => !f.points && !(f.rings && f.rings.length)))
+    add("bad", `الطبقة فيها ${fmt(shp.features.length)} سجل من غير هندسة (كلهم فاضيين).`);
+
+  // طول الملف المعلن في الرأس مقابل الطول الحقيقي
+  if (shp && shp.declaredLen !== shp.actualLen)
+    add("bad", `طول ملف ⁨.shp⁩ المسجّل في الرأس ${fmt(shp.declaredLen)} بايت والمقاس فعلًا ${fmt(shp.actualLen)} بايت؛ الملف مقصوص أو فيه بايتات زيادة.`);
+
+  // جدول ⁨.shx⁩: الإزاحات لازم تطابق مواضع السجلات في ⁨.shp⁩
+  if (shp && files && shp.recOffsets){
+    const shxKey = Object.keys(files).find(n => n.toLowerCase() === (shpName.toLowerCase() + ".shx"));
+    if (shxKey){
+      const sb = files[shxKey];
+      const sBuf = sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.byteLength);
+      if (sBuf.byteLength < 100){
+        add("bad", "ملف ⁨.shx⁩ أصغر من رأسه (100 بايت)، فالفهرس تالف.");
+      } else {
+        const sdv = new DataView(sBuf);
+        const n = Math.floor((sBuf.byteLength - 100) / 8);
+        if (n !== shp.features.length)
+          add("bad", `فهرس ⁨.shx⁩ فيه ${fmt(n)} مدخل، وملف ⁨.shp⁩ فيه ${fmt(shp.features.length)} شكل.`);
+        else {
+          let bad = 0, first = 0;
+          for (let i = 0; i < n; i++){
+            const off = sdv.getInt32(100 + 8 * i, false) * 2;
+            if (off !== shp.recOffsets[i]){ bad++; if (!first) first = i + 1; }
+          }
+          if (bad) add("bad", `${fmt(bad)} مدخل في ⁨.shx⁩ إزاحته مش مطابقة لموضع السجل في ⁨.shp⁩ (أولهم السجل ${fmt(first)})؛ ArcGIS ممكن يقرا الشكل الغلط.`);
+          else add("ok", "إزاحات ⁨.shx⁩ مطابقة لمواضع السجلات في ⁨.shp⁩.");
+        }
+      }
+    }
   }
 
   // الحقول
@@ -1025,6 +1083,11 @@ const add = (level, text) => issues.push({ level, text });
   const shortWhy = (t) => {
     if (t.includes("برّه مدى النطاق")) return "النطاق في .prj مش مطابق للأرقام";
     if (t.includes("بالدرجات، بس ملف") || t.includes("كبيرة (متر)، بس ملف")) return "الأرقام مش مطابقة للإسقاط في \u2068.prj\u2069";
+    if (t.includes("بيتراكب")) return "مضلعان فوق بعض";
+    if (t.includes("بيتقاطع مع نفسه")) return "مضلع بيتقاطع مع نفسه";
+    if (t.includes("فاضية") || t.includes("0 شكل") || t.includes("من غير هندسة")) return "الطبقة مفيهاش أشكال";
+    if (t.includes("مقصوص")) return "الملف ناقص بايتات";
+    if (t.includes("مش مفهوم")) return "تعريف الإسقاط في ⁨.prj⁩ مش مقروء";
     if (t.includes("غير موجود") && t.includes(".cpg")) return "ناقص ملف \u2068.cpg\u2069";
     if (t.includes("غير موجود") && t.includes(".prj")) return "ناقص ملف \u2068.prj\u2069";
     if (t.includes("غير موجود") && t.includes(".shx")) return "ناقص ملف \u2068.shx\u2069";
@@ -1250,7 +1313,10 @@ function planFixes(shp){
         if (dup) ch.push(`شال ${fmt(dup)} نقطة مكرّرة متتالية (مقطع بطول صفر)`);
         const a = r[0], b = r[r.length-1];
         if (a[0] !== b[0] || a[1] !== b[1]) ch.push("قفل الحلقة (حط أول نقطة في الآخر)");
-        if (ringArea(r) > 0) ch.push("عكس اتجاه الحلقة لمع عقارب الساعة");
+        const role = ringRoles(f.rings)[ri];
+        const ar = ringArea(r);
+        if (role === "outer" && ar > 0) ch.push("عكس اتجاه الحلقة الخارجية لمع عقارب الساعة");
+        if (role === "hole" && ar < 0) ch.push("عكس اتجاه حلقة الفتحة لعكس عقارب الساعة");
       });
     }
     if (type === 3){
@@ -1283,10 +1349,18 @@ function fixGeometry(shp){
           const a = out[0], b = out[out.length-1];
           if (a[0] !== b[0] || a[1] !== b[1]) out.push([a[0], a[1]]);
         }
-        if (ringArea(out) > 0) out.reverse();
       }
       return out;
     }).filter(r => r.length >= (type === 5 ? 4 : 2));
+    if (type === 5){
+      const roles = ringRoles(rings);
+      rings.forEach((r, i) => {
+        if (r.length < 4) return;
+        const a = ringArea(r);
+        if (roles[i] === "outer" && a > 0) rings[i] = r.slice().reverse();
+        if (roles[i] === "hole" && a < 0) rings[i] = r.slice().reverse();
+      });
+    }
     return { shapeType: type, rings };
   });
   return feats;
@@ -1416,12 +1490,18 @@ async function handleZip(buffer, name){
   const dbfBuf = find(".dbf");
   const prjBuf = find(".prj");
   progStep("قراءة الهندسة"); await tick();
-  const shp = parseShp(shpBuffer);
+  let shp;
+  try { shp = parseShp(shpBuffer); }
+  catch (e){ throw new Error("ملف ⁨.shp⁩ مقصوص أو تالف: مقدرتش أقرأ السجلات كاملة. أعد تصدير الملف من ArcGIS أو من هنا."); }
   progCount(fmt(shp.features.length) + " شكل");
   if (shp.features.length > 20000) progWarn(`الحزمة فيها ${fmt(shp.features.length)} شكل، والفحص ممكن ياخد وقت. سيب الصفحة مفتوحة.`);
   checkCancel();
   progStep("قراءة جدول الصفات"); await tick();
-  const dbf = dbfBuf ? parseDbf(dbfBuf.buffer) : null;
+  let dbf = null;
+  if (dbfBuf){
+    try { dbf = parseDbf(dbfBuf.buffer); }
+    catch (e){ throw new Error("ملف ⁨.dbf⁩ مقصوص أو تالف: مقدرتش أقرأ الجدول. أعد تصدير الملف من ArcGIS أو من هنا."); }
+  }
   if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
   progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
@@ -1488,4 +1568,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

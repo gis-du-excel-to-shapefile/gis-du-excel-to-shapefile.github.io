@@ -573,26 +573,25 @@ async function parseXlsxStream(buffer, onRows){
 /* ============ قراءة CSV ============ */
 function parseCSV(text){
   text = text.replace(/^\uFEFF/,"");
-  const firstLine = text.slice(0, text.indexOf("\n") > 0 ? text.indexOf("\n") : 200);
-  const counts = { ",": (firstLine.match(/,/g)||[]).length,
-                   ";": (firstLine.match(/;/g)||[]).length,
-                   "\t": (firstLine.match(/\t/g)||[]).length };
-  const sep = Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0] || ",";
-  const rows = []; let row = [], field = "", inQ = false;
+  const firstLine = text.split(/\r?\n/).find(line => line.trim() && /[,;\t]/.test(line)) || "";
+  const unquoted = firstLine.replace(/"(?:[^"]|"")*"/g, "");
+  const sep = unquoted.includes("\t") ? "\t" : unquoted.includes(";") ? ";" : ",";
+  const rows = []; let row = [], field = "", inQ = false, line = 1, startLine = 1;
+  const push = () => { row.push(field); row.sourceLine = startLine; rows.push(row); row = []; field = ""; };
   for (let i=0;i<text.length;i++){
     const c = text[i];
     if (inQ){
       if (c === '"'){ if (text[i+1] === '"'){ field += '"'; i++; } else inQ = false; }
-      else field += c;
+      else { field += c; if (c === "\n") line++; }
     } else {
       if (c === '"') inQ = true;
       else if (c === sep){ row.push(field); field = ""; }
-      else if (c === "\n"){ row.push(field); rows.push(row); row = []; field = ""; }
+      else if (c === "\n" || (c === "\r" && text[i+1] !== "\n")){ push(); startLine = ++line; }
       else if (c === "\r"){ }
       else field += c;
     }
   }
-  if (field.length || row.length){ row.push(field); rows.push(row); }
+  if (field.length || row.length) push();
   return { rows: rows.filter(r => r.length && !(r.length===1 && r[0].trim()==="")), delimiter: sep };
 }
 
@@ -691,7 +690,7 @@ function buildTable(rows){
   for (let i = 0; i < rows.length; i++){
     const filled = rows[i].filter(v => String(v).trim() !== "").length;
     if (filled < ncols) continue;
-    const texty = rows[i].filter(v => String(v).trim() !== "" && !isFinite(Number(String(v).replace(/,/g,"")))).length;
+    const texty = rows[i].filter(v => String(v).trim() !== "" && !isFinite(coordNumber(v))).length;
     if (texty * 2 >= filled){ hdr = i; break; }
   }
   const used = new Set();
@@ -764,10 +763,17 @@ function utmToLatLon(easting, northing, zone, south){
 }
 
 /* ============ كشف أعمدة الإحداثيات ============ */
+function coordNumber(value){
+  const s = String(value ?? "").trim();
+  if (!s) return NaN;
+  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) && (s.includes(".") || s.split(",").length > 2 || Math.abs(Number(s.replace(/,/g,""))) > 180000)) return Number(s.replace(/,/g,""));
+  if (/^[+-]?\d+,\d+$/.test(s)) return Number(s.replace(",", "."));
+  return Number(s);
+}
 function numericStats(values){
   let min = Infinity, max = -Infinity, n = 0;
   for (const v of values){
-    const x = Number(String(v).replace(/,/g,""));
+    const x = coordNumber(v);
     if (String(v).trim() !== "" && isFinite(x)){ if (x<min) min=x; if (x>max) max=x; n++; }
   }
   return { min, max, n };
@@ -851,10 +857,10 @@ function detectAll(headers, rows){
   if (mode === "utm"){
     const z = pickZone(rows, utm.e, utm.n);
     return { mode: "utm", east: utm.e, north: utm.n, lon: -1, lat: -1,
-             zone: z.zone, south: false, zoneOutside: z.outside, ask: z.ask || null, axis: "ok" };
+             zone: z.zone, alt: z.alt, south: false, zoneOutside: z.outside, ask: z.ask || null, axis: "ok" };
   }
   if (mode === "latlon"){
-    const num = i => rows.map(r => Number(String(r[i] ?? "").replace(/,/g, "")));
+    const num = i => rows.map(r => coordNumber(r[i] ?? ""));
     const c = classifyAxes(num(ll.a), num(ll.b));
     const colA = cols.find(x => x.i === ll.a), colB = cols.find(x => x.i === ll.b);
     const hinted = [hLon, hLat].some(f => f(colA) || f(colB));
@@ -870,7 +876,7 @@ let zonePicked = null;   /* النطاق اللي المستخدم اختاره 
 const centralMeridian = z => (z * 6 - 183);   /* خط الطول المركزي للنطاق */
 function pickZone(rows, eCol, nCol){
   const v = rows.slice(0, 400)
-    .map(r => [Number(String(r[eCol] ?? "").replace(/,/g,"")), Number(String(r[nCol] ?? "").replace(/,/g,""))])
+    .map(r => [coordNumber(r[eCol] ?? ""), coordNumber(r[nCol] ?? "")])
     .filter(([e,n]) => isFinite(e) && isFinite(n) && e >= 100000 && e <= 1000000 && n >= 0 && n <= 10000000);
   if (!v.length) return { zone: 36, outside: true, ask: null };
   /* نطاقات مصر والعالم العربي بس (29N لـ 40N) - مفيش قايمة عالمية */
@@ -978,6 +984,8 @@ function findGroupCol(headers, rows, lonCol, latCol){
   let best = -1, bestScore = 0;
   for (let i = 0; i < headers.length; i++){
     if (i === lonCol || i === latCol) continue;
+    const name = String(headers[i] || "").trim();
+    if (/^(?:group(?:[ _-]?(?:id|code|key))?|parcel(?:[ _-]?(?:id|code|key))?|polygon[ _-]?id|line[ _-]?id|(?:كود|رقم|معرف)\s*(?:المجموعة|القطعة|الخط|المضلع)|المجموعة)$/i.test(name)) return i;
     const vals = [];
     for (const r of rows){ const v = String(r[i] ?? "").trim(); if (v !== "") vals.push(v); }
     if (vals.length < rows.length * 0.9) continue;
@@ -1001,21 +1009,22 @@ function buildFeatures(){
   const groups = new Map(), skipped = [];
   rows.forEach((r, i) => {
     const key = String(r[gCol] ?? "").trim();
-    const a = Number(String(r[lonCol] ?? "").replace(/,/g,""));
-    const b = Number(String(r[latCol] ?? "").replace(/,/g,""));
-    if (!key){ skipped.push({ row: i+2, reason: "صف من غير كود للمجموعة" }); return; }
-    if (!isFinite(a) || !isFinite(b) || String(r[lonCol] ?? "").trim() === "" || String(r[latCol] ?? "").trim() === ""){ skipped.push({ row: i+2, reason: "إحداثيات غير رقمية أو فارغة" }); return; }
+    const a = coordNumber(r[lonCol] ?? "");
+    const b = coordNumber(r[latCol] ?? "");
+    if (!key){ skipped.push({ row: r.sourceLine ?? (i + state.rowStart + 1), reason: "صف من غير كود للمجموعة" }); return; }
+    if (!isFinite(a) || !isFinite(b) || String(r[lonCol] ?? "").trim() === "" || String(r[latCol] ?? "").trim() === ""){ skipped.push({ row: r.sourceLine ?? (i + state.rowStart + 1), reason: "إحداثيات غير رقمية أو فارغة" }); return; }
     let lon = a, lat = b;
     if (state.mode === "utm"){
-      if (a < 100000 || a > 999999 || b < 0 || b > 10000000){ skipped.push({ row: i+2, reason: "قيم UTM خارج المدى المتوقع" }); return; }
+      if (a < 100000 || a > 999999 || b < 0 || b > 10000000){ skipped.push({ row: r.sourceLine ?? (i + state.rowStart + 1), reason: "قيم UTM خارج المدى المتوقع" }); return; }
       const ll = utmToLatLon(a, b, state.zone, false); lon = ll.lon; lat = ll.lat;
     }
     let g = groups.get(key);
     if (!g){ g = { key, parts: [], lastRow: -10, row: r }; groups.set(key, g); }
     /* الصفوف المتقطعة تبقى أجزاء منفصلة، مش حلقة واحدة ملخبطة */
-    if (!g.parts.length || i !== g.lastRow + 1) g.parts.push([]);
+    const currentRow = r.sourceLine ?? (i + state.rowStart + 1);
+    if (!g.parts.length || currentRow !== g.lastRow + 1) g.parts.push([]);
     g.parts[g.parts.length - 1].push(state.mode === "utm" ? [lon, lat, a, b] : [lon, lat]);
-    g.lastRow = i;
+    g.lastRow = currentRow;
   });
   return { groups, skipped };
 }
@@ -1035,6 +1044,90 @@ function closeRing(ring){
   return out;
 }
 
+function geomBounds(parts){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const r of parts) for(const [x,y] of r){ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); }
+  return {a:[x0,y0],b:[x1,y1]};
+}
+function eachPair(items, budget, visit){
+  if (items.length < 2) return;
+  const all=geomBounds(items.map(e=>[e.a,e.b]));
+  const n=Math.max(1,Math.min(64,Math.ceil(Math.sqrt(items.length))));
+  const w=Math.max(Number.EPSILON,(all.b[0]-all.a[0])/n), h=Math.max(Number.EPSILON,(all.b[1]-all.a[1])/n);
+  const cells=new Map();
+  for(let i=0;i<items.length;i++){
+    const it=items[i], seen=new Set();
+    const x0=Math.floor((it.a[0]-all.a[0])/w), x1=Math.floor((it.b[0]-all.a[0])/w);
+    const y0=Math.floor((it.a[1]-all.a[1])/h), y1=Math.floor((it.b[1]-all.a[1])/h);
+    for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++){
+      if (--budget.left<0) throw budget;
+      const k=x+":"+y, old=cells.get(k)||[];
+      for(const j of old){
+        if (--budget.left<0) throw budget;
+        if(seen.has(j)) continue;
+        seen.add(j);
+        const o=items[j];
+        if(it.a[0]<=o.b[0] && o.a[0]<=it.b[0] && it.a[1]<=o.b[1] && o.a[1]<=it.b[1]) visit(i,j);
+      }
+      old.push(i); cells.set(k,old);
+    }
+  }
+}
+function segments(parts){
+  return parts.flatMap((r,ri)=>r.slice(1).map((q,i)=>({p:r[i],q,ri,i, ...geomBounds([[r[i],q]])})).filter(e=>!samePt(e.p,e.q)));
+}
+function orient(a,b,c){
+  const x=(b[0]-a[0])*(c[1]-a[1]), y=(b[1]-a[1])*(c[0]-a[0]);
+  return Math.abs(x-y)<=Math.max(Math.abs(x),Math.abs(y))*Number.EPSILON*16 ? 0 : Math.sign(x-y);
+}
+function crosses(e,f){
+  return orient(e.p,e.q,f.p)*orient(e.p,e.q,f.q)<0 && orient(f.p,f.q,e.p)*orient(f.p,f.q,e.q)<0;
+}
+function locateInParts(p,parts){
+  let inside=false;
+  for(const r of parts) for(let i=1;i<r.length;i++){
+    const a=r[i-1],b=r[i];
+    if(!orient(a,b,p) && [0,1].every(k=>p[k]>=Math.min(a[k],b[k]) && p[k]<=Math.max(a[k],b[k]))) return 0;
+    if((a[1]>p[1]) !== (b[1]>p[1]) && p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]) inside=!inside;
+  }
+  return inside ? 1 : -1;
+}
+function sameSideSharedEdge(e,f){
+  if(orient(e.p,e.q,f.p) || orient(e.p,e.q,f.q)) return false;
+  const k=Math.abs(e.q[0]-e.p[0])>=Math.abs(e.q[1]-e.p[1])?0:1;
+  return (e.q[k]-e.p[k])*(f.q[k]-f.p[k])>0 && Math.max(e.a[k],f.a[k])<Math.min(e.b[k],f.b[k]);
+}
+async function featureWarnings(records){
+  const self=[], overlaps=[];
+  const budget={left:3500000}; let incomplete=false;
+  try{
+    const boxes=[];
+    for(let i=0;i<records.length;i++){
+      const parts=records[i].parts, edge=segments(parts); let hit=false;
+      eachPair(edge,budget,(j,k)=>{if(!hit && crosses(edge[j],edge[k])) hit=true;});
+      if(hit) self.push(records[i].key);
+      else boxes.push({...geomBounds(parts),i,edge});
+      if(!(i%100)){ checkCancel(); await tick(); }
+    }
+    if(state.geom==="poly") eachPair(boxes,budget,(i,j)=>{
+      const A=boxes[i], B=boxes[j], partsA=records[A.i].parts, partsB=records[B.i].parts;
+      // An edge touch alone is not an area overlap. Opposite winding on a common edge means separate interiors.
+      const eps=projectedSource()?1e-6:1e-10;
+      if(Math.min(A.b[0],B.b[0])-Math.max(A.a[0],B.a[0])<=eps || Math.min(A.b[1],B.b[1])-Math.max(A.a[1],B.a[1])<=eps) return;
+      let hit=false;
+      const edges=[...A.edge,...B.edge];
+      eachPair(edges,budget,(x,y)=>{if(!hit && y<A.edge.length && x>=A.edge.length && (crosses(edges[x],edges[y]) || sameSideSharedEdge(edges[x],edges[y]))) hit=true;});
+      const inside=(eds,rs)=>eds.some(e=>{
+        budget.left-=rs.reduce((n,r)=>n+r.length,0)*2;
+        if(budget.left<0) throw budget;
+        return locateInParts(e.p,rs)>0 || locateInParts([(e.p[0]+e.q[0])/2,(e.p[1]+e.q[1])/2],rs)>0;
+      });
+      if(hit || inside(A.edge,partsB) || inside(B.edge,partsA)) overlaps.push([records[B.i].key,records[A.i].key]);
+    });
+  } catch(e){ if(e!==budget) throw e; incomplete=true; }
+  return {self,overlaps,incomplete};
+}
+
 function featureRecords(){
   const out = [], bad = [];
   for (const g of state.features){
@@ -1043,12 +1136,19 @@ function featureRecords(){
       const p = projectedSource() ? raw.map(v => [v[2], v[3]]) : raw;
       if (state.geom === "poly"){
         const ring = closeRing(p);
-        if (ring.length < 4){ bad.push({ key: g.key, reason: "أقل من ٣ رؤوس، مش ممكن تبقى مضلع" }); continue; }
+        if (new Set(p.map(v => `${v[0]},${v[1]}`)).size < 3 || ring.length < 4){ bad.push({ key: g.key, reason: "أقل من ٣ رؤوس، مش ممكن تبقى مضلع" }); continue; }
         parts.push(ring);
       } else {
         if (p.length < 2){ bad.push({ key: g.key, reason: "أقل من رأسين، مش ممكن تبقى خط" }); continue; }
         parts.push(p);
       }
+    }
+    if (state.geom === "poly" && parts.length > 1){
+      const areas = parts.map(r => Math.abs(ringArea(r)));
+      parts.forEach((part,i) => {
+        const depth = parts.reduce((n,other,j) => n + (areas[j] > areas[i] && locateInParts(part[0],[other]) > 0 ? 1 : 0),0);
+        if (depth % 2) part.reverse();
+      });
     }
     if (parts.length) out.push({ key: g.key, parts, row: g.row });
   }
@@ -1203,7 +1303,7 @@ function buildDbf(fields, rows){
     for (const f of fields){
       let s = row[f.name] === undefined || row[f.name] === null ? "" : String(row[f.name]);
       if (f.type === "N"){
-        const num = Number(s.replace(/,/g,""));
+        const num = coordNumber(s);
         s = isFinite(num) ? (f.dec ? num.toFixed(f.dec) : String(Math.round(num))) : "";
         s = s.slice(0, f.len).padStart(f.len, " ");
       } else {
@@ -1376,15 +1476,15 @@ function askBlock(){
   const names = zs.map(z => `<span class="lat">${z}N</span>`).join(" أو ");
   /* كل زرار فوق خريطته هو، عشان مفيش لبس بين النطاق وزراره */
   const figs = zs.map((z, i) => `<div class="askCell"><button class="zoneBtn" data-z="${z}"><span class="lat">${z}N</span></button><figure><canvas id="ask${i}" width="430" height="320"></canvas><figcaption><span class="lat">UTM ${z}N</span></figcaption></figure></div>`).join("");
-  return `<div class="swap"><span>الأرقام لوحدها مش بتقول النطاق: النقاط تنفع ${names}. اختار واحد:</span></div>
+  return `<div class="swap"><span>${state.zoneHintConflict ? `اسم الملف بيشير لنطاق مختلف عن اللي رجّحته الإحداثيات. راجع الخريطتين واختار: ${names}.` : `الأرقام لوحدها مش بتقول النطاق. راجع الخريطتين واختار: ${names}.`}</span></div>
   <div class="ask">${figs}</div>`;
 }
 
 function pointsForZone(z){
   const out = [];
   for (const r of state.rows){
-    const e = Number(String(r[state.east] ?? "").replace(/,/g,""));
-    const n = Number(String(r[state.north] ?? "").replace(/,/g,""));
+    const e = coordNumber(r[state.east] ?? "");
+    const n = coordNumber(r[state.north] ?? "");
     if (!isFinite(e) || !isFinite(n) || e < 100000 || e > 1000000 || n < 0 || n > 10000000) continue;
     const ll = utmToLatLon(e, n, z, false);
     out.push({ lon: ll.lon, lat: ll.lat, label: "", row: r });
@@ -1414,7 +1514,7 @@ function renderZoneAsk(){
   <section class="card">
     <h2>النطاق محتاج تأكيد</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span></p>
-    <p class="lead">الأرقام تنفع على أكتر من نطاق، ومش هنختار لوحدنا. اختار النطاق اللي النقاط عليه جوه مصر، وبعدها الأداة تكمّل المضلعات أو الخطوط.</p>
+    <p class="lead">${state.zoneHintConflict ? "اسم الملف بيشير لنطاق مختلف عن اللي رجّحته الإحداثيات. راجع الخريطتين قبل ما تختار." : "الإحداثيات لوحدها مش بتأكد النطاق. راجع الخريطتين قبل ما تختار."}</p>
     <div class="askRow">${cells}</div>
   </section>`;
   (state.zoneAsk || []).forEach((z, i) => {
@@ -1422,8 +1522,8 @@ function renderZoneAsk(){
     if (cv){
       const pts = [];
       for (const row of state.rows){
-        const e = Number(String(row[state.east] ?? "").replace(/,/g, ""));
-        const n = Number(String(row[state.north] ?? "").replace(/,/g, ""));
+        const e = coordNumber(row[state.east] ?? "");
+        const n = coordNumber(row[state.north] ?? "");
         if (!isFinite(e) || !isFinite(n)) continue;
         const ll = utmToLatLon(e, n, z, false);
         pts.push([ll.lon, ll.lat]);
@@ -1511,13 +1611,13 @@ async function progReadPoints(){
   const map = progMapInit();
   let valid = 0;
   const CH = Math.max(25, Math.ceil(rows.length / 24));
-  progStep(utm ? "بيحوّل إحداثيات UTM لدرجات" : "بيقرا الإحداثيات");
+  progStep(utm ? "بيقرا إحداثيات UTM بالمتر" : "بيقرا الإحداثيات");
   for (let i = 0; i < rows.length; i += CH){
     const end = Math.min(rows.length, i + CH);
     for (let k = i; k < end; k++){
       const r = rows[k] || [];
-      const a = Number(String(r[aCol] ?? "").replace(/,/g,""));
-      const b = Number(String(r[bCol] ?? "").replace(/,/g,""));
+      const a = coordNumber(r[aCol] ?? "");
+      const b = coordNumber(r[bCol] ?? "");
       if (!isFinite(a) || !isFinite(b) || String(r[aCol] ?? "").trim() === "" || String(r[bCol] ?? "").trim() === "") continue;
       let lon = a, lat = b;
       if (utm){
@@ -1615,7 +1715,7 @@ function render(){
         : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`);
   rep.innerHTML = `
   <section class="card">
-    <h2>${points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
+    <h2>${asking ? "النطاق محتاج تأكيد" : points.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
     <p class="lead">${points.length ? "قرأ " + ar(points.length) + " نقطة" : "مفيش نقاط صالحة في الملف"}${skipped.length ? " · استُبعد " + ar(skipped.length) + " صف" : ""}</p>
     <div class="srs">
@@ -1629,7 +1729,7 @@ function render(){
       ? askBlock()
       : `<div class="row"><button id="shpBtn" class="primary big"${points.length ? "" : " disabled"}>حمّل Shapefile</button></div>
     <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
-    ${state.fields.some(f => /[^\x00-\x7F]/.test(String(f.source || ""))) ? `<p class="hint">أسماء الأعمدة العربية بتطلع NAME / TXT2 لأن Shapefile مش بيقبل حروف غير إنجليزية في أسماء الحقول، والقيم بتفضل عربي.</p>` : ""}
+    ${fieldRenameNote()}
     <div id="mapWrap"><canvas id="map" width="900" height="470"></canvas></div>`}
   </section>
 `;
@@ -1665,9 +1765,9 @@ function computePoints(){
   const latCol = mode === "utm" ? state.north : (state.swapped ? state.lon : state.lat);
   const pts = [], skipped = [];
   rows.forEach((r, i) => {
-    const a = Number(String(r[lonCol]??"").replace(/,/g,""));
-    const b = Number(String(r[latCol]??"").replace(/,/g,""));
-    const rowNo = i + 2;
+    const a = coordNumber(r[lonCol]??"");
+    const b = coordNumber(r[latCol]??"");
+    const rowNo = r.sourceLine ?? (i + state.rowStart + 1);
     if (!isFinite(a) || String(r[lonCol]??"").trim()==="" || !isFinite(b) || String(r[latCol]??"").trim()===""){
       skipped.push({ row: rowNo, reason: "إحداثيات غير رقمية أو فارغة" });
       return;
@@ -1706,18 +1806,34 @@ function computePoints(){
   state.skipped = skipped;
 }
 
+function numericField(values, coordinate = false){
+  let found = false, onlyDigits = true;
+  for (const raw of values){
+    const v = String(raw ?? "").trim();
+    if (!v) continue;
+    if (!Number.isFinite(coordNumber(v)) || /^[+-]?0\d+$/.test(v) || /^[+-]?\d{16,}$/.test(v)) return false;
+    found = true;
+    if (!/^\d+$/.test(v)) onlyDigits = false;
+  }
+  return found && (coordinate || !onlyDigits);
+}
+function fieldRenameNote(){
+  const list = state.fields.filter(f => String(f.source).toUpperCase() !== f.name);
+  return list.length ? `<p class="hint">أسماء الحقول اللي اتغيّرت عشان قواعد Shapefile (10 حروف كحد أقصى): ${list.map(f => `<bdi>${esc(f.source)}</bdi> ← <bdi dir="ltr">${esc(f.name)}</bdi>`).join("، ")}.</p>` : "";
+}
 function buildFields(){
   const used = new Set();
   const cols = state.headers.map((h,i) => {
     const values = state.rows.map(r => r[i] ?? "");
-    const allNum = values.every(v => String(v).trim()==="" || isFinite(Number(String(v).replace(/,/g,""))));
+    const isCoord = (state.mode === "utm" ? [state.east,state.north] : [state.lon,state.lat]).includes(i);
+    const allNum = numericField(values, isCoord);
     const enc0 = new TextEncoder();
     let maxLen = 1, dec = 0;
     for (const v of values){
       const sv = String(v);
       const L = enc0.encode(sv).length;
       if (L > maxLen) maxLen = L;
-      const k = sv.indexOf(".");
+      const k = Math.max(sv.indexOf("."),sv.indexOf(","));
       const d = k < 0 ? 0 : sv.length - k - 1;
       if (d > dec) dec = d;
     }
@@ -1788,10 +1904,9 @@ function featureFields(){
     const src = String(h || ("عمود " + (i+1)));
     let w = 1;
     for (const g of state.features) w = Math.max(w, enc.encode(String(g.row[i] ?? "")).length);
-    const allNum = state.features.every(g => {
-      const v = String(g.row[i] ?? "").trim();
-      return v === "" || isFinite(Number(v.replace(/,/g,"")));
-    });
+    const values = state.features.map(g => String(g.row[i] ?? "").trim());
+    const allNum = i !== state.groupCol && numericField(values);
+    const decimals = values.reduce((n,v) => Math.max(n, v.match(/[.,](\d+)$/)?.[1].length || 0),0);
     let name;
     const clean = src.replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
     if (i === state.groupCol) name = "KEY";
@@ -1802,7 +1917,7 @@ function featureFields(){
     while (used.has(out2)){ const suf = String(k++); out2 = name.slice(0, 10 - suf.length) + suf; }
     used.add(out2);
     out.push({ source: src, col: i, name: out2, type: allNum ? "N" : "C",
-               len: allNum ? Math.min(24, Math.max(w + 1, 6)) : Math.min(254, Math.max(w, 8)), dec: 0 });
+               len: allNum ? Math.min(24, Math.max(w + 1, 6)) : Math.min(254, Math.max(w, 8)), dec: allNum ? Math.min(decimals,8) : 0 });
   });
   return out;
 }
@@ -1833,10 +1948,16 @@ function renderFeatures(){
   const { records, bad } = featureRecords();
   const kind = state.geom === "poly" ? "مضلع" : "خط";
   const kinds = state.geom === "poly" ? "مضلعات" : "خطوط";
+  const w = state.geomFindings || {self:[],overlaps:[],incomplete:false};
+  const warning = [
+    ...w.self.slice(0,8).map(key => `الشكل بيتقاطع مع نفسه: ${key}. راجع ترتيب الرؤوس.`),
+    ...w.overlaps.slice(0,8).map(([a,b]) => `فيه تراكب بين ${a} و${b}. راجع حدود الشكلين.`),
+    ...(w.incomplete ? ["فحص التقاطع والتراكب ماكملش. افحص الطبقة في ArcGIS Pro قبل استخدامها."] : [])
+  ];
   const badRows = bad.slice(0, 8).map(b => `<p class="skip-n">${esc(b.key)}: ${esc(b.reason)}</p>`).join("");
   rep.innerHTML = `
   <section class="card">
-    <h2>${records.length ? "الملف جاهز" : "الملف مش جاهز"}</h2>
+    <h2>${records.length ? (warning.length || bad.length ? "الناتج فيه ملاحظات" : "الملف جاهز") : "الملف مش جاهز"}</h2>
     <p class="hint">الملف: <span class="lat">${esc(state.fileName || "—")}</span>${state.sheets.length > 1 && state.sheetUsed ? ` · الورقة: <span class="lat">${esc(state.sheetUsed)}</span>` : ""}</p>
     <p class="lead">${records.length ? `قرأ ${ar(records.length)} ${kind}` : "مفيش مجموعات صالحة في الملف"}${bad.length ? ` · تجاهل ${ar(bad.length)} مجموعة` : ""}</p>
     <div class="srs">
@@ -1844,6 +1965,8 @@ function renderFeatures(){
       <span class="srs-v">${outputLabel()}</span>
       <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، الإحداثيات بالمتر من غير تحويل <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
     </div>
+    ${fieldRenameNote()}
+    ${warning.length ? `<div class="skips"><p class="skips-line">مراجعة الهندسة</p>${warning.map(text => `<p class="skip-n">${esc(text)}</p>`).join("")}</div>` : ""}
     ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
     ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}
     <p class="hint">حقول الملف: <span class="lat">${state.fields.map(f => esc(f.name)).join(" ")}</span> · <span class="lat">.shp .shx .dbf .prj .cpg</span> داخل <span class="lat">ZIP</span></p>
@@ -1901,13 +2024,14 @@ function exportShp(){
 /* ============ التشغيل ============ */
 async function handleFile(file){
   /* كل ملف جديد بيبدأ من غير أي اختيار من الملف اللي قبله */
-  if (state.file !== file){ zonePicked = null; geomPicked = null; }
+  if (state.file !== file){ zonePicked = null; geomPicked = null; sheetPicked = null; }
   state.file = file;
   const err = document.getElementById("err");
   err.textContent = "";
   state.fileName = file.name;
   state.log = [];
   state.ask = null;
+  state.points = []; state.skipped = []; state.features = []; state.geomFindings = null;
   state.sheets = [];
   cancelFlag = false;
   setStatus(file.name, 0, "يعمل");
@@ -1915,14 +2039,24 @@ async function handleFile(file){
   await new Promise(r => setTimeout(r, 40));
   const buf = await file.arrayBuffer();
   let sheets = [], meta = { encoding: "—", delimiter: "—", sheet: "—" };
-  if (/\.xlsx$/i.test(file.name)){
+  const magic = new Uint8Array(buf, 0, Math.min(buf.byteLength, 8));
+  const isZip = magic[0] === 0x50 && magic[1] === 0x4b && magic[2] === 3 && magic[3] === 4;
+  const isOle = magic[0] === 0xd0 && magic[1] === 0xcf && magic[2] === 0x11 && magic[3] === 0xe0;
+  if (isOle || /\.xls$/i.test(file.name)) throw new Error("صيغة .xls القديمة مش مدعومة. احفظ الملف من Excel بصيغة .xlsx أو CSV UTF-8.");
+  if (isZip && /\.xlsx$/i.test(file.name)){
     sheets = await parseXlsxStream(buf, n => progCount(ar(n) + " صف"));
     meta.encoding = "⁦UTF-8⁩ داخل ⁦XML⁩";
     meta.sheet = sheets.map(s => s.name).join(" · ");
     logLine("فك ضغط المصنف: " + sheets.length + " ورقة");
   } else {
-    meta.encoding = detectEncoding(buf);
-    const parsed = parseCSV(new TextDecoder("utf-8").decode(buf));
+    if (isZip || /\.xlsx$/i.test(file.name) || !/\.(?:csv|txt)$/i.test(file.name))
+      throw new Error("صيغة الملف مش مدعومة. اختار ملف .xlsx أو CSV UTF-8.");
+    let text;
+    try { text = new TextDecoder("utf-8", {fatal:true}).decode(buf); }
+    catch { throw new Error("ترميز CSV مش UTF-8. من Excel اختار Save As وبعدين CSV UTF-8 علشان العربي يفضل سليم."); }
+    if (/[\x00-\x08\x0e-\x1f]/.test(text)) throw new Error("الملف مش CSV نصي. احفظه من Excel بصيغة .xlsx أو CSV UTF-8.");
+    meta.encoding = "UTF-8";
+    const parsed = parseCSV(text);
     sheets = [{ name: String(file.name || "جدول").replace(/\.[^.]+$/, ""), rows: parsed.rows }];
     meta.delimiter = parsed.delimiter === "\t" ? "Tab" : parsed.delimiter === ";" ? ";" : ",";
     logLine("قراءة CSV بفاصل " + meta.delimiter);
@@ -1942,7 +2076,7 @@ let sheetPicked = null;   /* الورقة اللي المستخدم اختاره
 function looksHeader(r){
   const cells = (r || []).filter(v => String(v).trim() !== "");
   if (cells.length < 2) return false;
-  const texty = cells.filter(v => !isFinite(Number(String(v).replace(/,/g,"")))).length;
+  const texty = cells.filter(v => !isFinite(coordNumber(v))).length;
   return texty * 2 >= cells.length;
 }
 
@@ -1950,12 +2084,15 @@ function looksHeader(r){
 function findHeaderRow(rows){
   const lim = Math.min(rows.length - 1, 15);
   for (let i = 0; i < lim; i++){
-    if (!looksHeader(rows[i])) continue;
+    const row = rows[i] || [];
+    const nums = row.filter(v => Number.isFinite(coordNumber(v)));
+    if (nums.length >= 2 && detectAll(row.map(() => ""), [row, ...rows.slice(i+1,i+11)]).mode !== "none") return -i-1;
+    if (!looksHeader(row)) continue;
     const hdrs = (rows[i] || []).map((v,j) => String(v||"").trim() || ("عمود "+(j+1)));
     if (detectAll(hdrs, rows.slice(i+1)).mode !== "none") return i;
   }
   for (let i = 0; i < Math.min(rows.length, 15); i++) if (looksHeader(rows[i])) return i;
-  return 0;
+  return -1;
 }
 
 /* هل الأرقام دي فعلًا إحداثيات؟ بنشترط إنها تقع في نطاق مصر، عشان جداول فيها أرقام
@@ -1965,8 +2102,8 @@ function coordsPlausible(det, body){
   if (det.mode === "latlon"){
     let ok = 0, tot = 0;
     for (const r of body.slice(0, 300)){
-      const lon = Number(String(r[det.lon] ?? "").replace(/,/g,""));
-      const lat = Number(String(r[det.lat] ?? "").replace(/,/g,""));
+      const lon = coordNumber(r[det.lon] ?? "");
+      const lat = coordNumber(r[det.lat] ?? "");
       if (!isFinite(lon) || !isFinite(lat)) continue;
       tot++;
       if (lon >= 24 && lon <= 37 && lat >= 22 && lat <= 32) ok++;
@@ -1978,9 +2115,11 @@ function coordsPlausible(det, body){
 
 function sheetInfo(sh, idx){
   const h = findHeaderRow(sh.rows);
-  const headers = (sh.rows[h] || []).map((v,i) => String(v||"").trim() || ("عمود "+(i+1)));
-  const body = sh.rows.slice(h+1);
-  return { idx, name: sh.name, h, headers, body, det: detectAll(headers, body) };
+  const start = h < 0 ? -h - 1 : h + 1;
+  const body = sh.rows.slice(start);
+  const width = Math.max(sh.rows[h]?.length || 0, body.reduce((n,row)=>Math.max(n,row.length),0));
+  const headers = Array.from({length:width}, (_,i) => String(sh.rows[h]?.[i] ?? "").trim() || `عمود ${i+1}`);
+  return { idx, name: sh.name, start, headers, body, det: detectAll(headers, body) };
 }
 
 /* كل ورقة بتتفحص لوحدها: لو ورقة واحدة فيها إحداثيات نستخدمها، ولو أكتر من واحدة بنسأل */
@@ -2006,7 +2145,7 @@ async function useSheets(meta){
   let coords = false;
   if (pick){
     const { headers, body, det } = pick;
-    state.headers = headers; state.rows = body;
+    state.headers = headers; state.rows = body; state.rowStart = pick.start;
     state.labelCol = -1; state.radius = 4;
     state.sheetUsed = pick.name;
     logLine("صفوف مقروءة: " + body.length);
@@ -2017,11 +2156,12 @@ async function useSheets(meta){
     state.zone = det.zone || 36; state.zoneAlt = det.alt || (state.zone === 36 ? 35 : 36);
     state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
     state.ask = det.ask || null;
-    /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
-    const zHint = (String(state.fileName) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
-    if (det.mode === "utm" && zHint && zonePicked === null){
-      const z = parseInt(zHint[1], 10);
-      if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
+    const zHint = String(state.fileName).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
+    const hinted = zHint ? Number(zHint[1]) : 0;
+    state.zoneHintConflict = false;
+    if (det.mode === "utm" && zonePicked === null && hinted >= 29 && hinted <= 40 && hinted !== det.zone){
+      state.ask = [det.zone, hinted];
+      state.zoneHintConflict = true;
     }
     /* صفوف مجمّعة بكود + إحداثيات = مضلعات أو خطوط */
     const gCol = findGroupCol(headers, body,
@@ -2041,7 +2181,7 @@ async function useSheets(meta){
       state.features = Array.from(groups.values());
       state.featureSkipped = gskipped;
       const allClosed = state.features.length > 0 && state.features.every(g =>
-        g.parts.length === 1 && g.parts[0].length >= 4 && samePt(g.parts[0][0], g.parts[0][g.parts[0].length - 1]));
+        g.parts.length > 0 && g.parts.every(part => part.length >= 4 && samePt(part[0], part[part.length - 1])));
       if (!allClosed && geomPicked === null){
         state.geomAsk = true;
         state.mode = "geomask";
@@ -2051,6 +2191,8 @@ async function useSheets(meta){
       state.geom = geomPicked || "poly";
       state.geomAsk = false;
       state.fields = featureFields();
+      progStep("بيفحص التقاطع والتراكب");
+      state.geomFindings = await featureWarnings(featureRecords().records);
       state.mode = "features";
       meta.coordPair = (state.srcMode || state.mode) === "utm" ? `UTM ${state.zone}${state.south ? "S" : "N"}` : "درجات";
       meta.rowsRead = body.length;
@@ -2146,4 +2288,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

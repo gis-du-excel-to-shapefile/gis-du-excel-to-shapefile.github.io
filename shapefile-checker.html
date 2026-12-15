@@ -59,9 +59,10 @@
   .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 18px;font-size:14.5px}
   .kv dt{color:var(--muted)}
   .kv dd{margin:0;font-variant-numeric:tabular-nums}
-  #previewWrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
-  #preview{background:#fff;border:1px solid var(--line);border-radius:8px;max-width:100%}
+  .previewWrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
+  .preview{background:#fff;border:1px solid var(--line);border-radius:8px;max-width:100%}
   .legend{font-size:13px;color:var(--muted)}
+  @media print{ .legend{display:block !important;font-size:10pt;margin-top:2mm} .previewWrap{display:block} .noprint{display:none !important} }
   .issues li{margin:3px 0}
   .issues .bad{color:var(--bad)}
   .issues .warn{color:var(--warn)}
@@ -73,14 +74,14 @@
   .fixlist li{margin:3px 0}
   @media print{
     @page{size:A4;margin:16mm 14mm}
-    header .by, .bar, .drop, .tbl-scroll, footer .noprint, #printBtn, .legend, #fixCard, .dlbtn, .row{display:none !important}
+    header .by, .bar, .drop, .tbl-scroll, footer .noprint, #printBtn, .printbar, #fixCard, .dlbtn, .row{display:none !important}
     #drop, .bar, .tbl-scroll{display:none !important}
     body{background:#fff;font-size:11pt;color:#000}
     header .suite, header .prog, header h1{display:none !important}
     section.card{border:0;padding:0;margin:4mm 0 0;page-break-inside:auto}
     section.card h2{font-size:12pt;border-bottom:1px solid #999;padding-bottom:2mm;margin:0 0 2.5mm;
       page-break-after:avoid;break-after:avoid}
-    #cardDraw{page-break-inside:avoid;break-inside:avoid}
+    .cardDraw{page-break-inside:avoid;break-inside:avoid}
     .hint.hex{display:block;font-size:7.5pt;color:#333;margin:1.6mm 0 0;line-height:1.5;
       text-align:right;page-break-inside:avoid;break-inside:avoid;
       white-space:normal;overflow-wrap:anywhere;word-break:break-all;max-width:100%}
@@ -90,7 +91,7 @@
     tr,img,canvas{page-break-inside:avoid}
     .verdict{font-size:14pt;border-bottom:1px solid #999;padding-bottom:2mm;margin:0 0 3mm}
     .v-why{color:#333}
-    #previewWrap canvas{width:92mm !important;height:auto !important;max-width:100%;display:block;margin:0 auto}
+    .previewWrap canvas{width:125mm !important;height:auto !important;max-width:100%;display:block;margin:0 auto}
     a{color:#000;text-decoration:none}
   }
   /* ---------- تخطيط الصفحة والتذييل ---------- */
@@ -259,7 +260,7 @@
       border:0 !important;border-top:0 !important;background:#fff !important}
     section.card h2{font-size:12pt;border-bottom:1px solid #999;padding-bottom:1.8mm;
       margin:0 0 2.5mm;page-break-after:avoid;break-after:avoid}
-    #cardDraw{page-break-inside:avoid;break-inside:avoid}
+    .cardDraw{page-break-inside:avoid;break-inside:avoid}
     .verdict{font-size:14pt !important;margin:0 0 2mm !important;padding:0 0 2mm !important;
       border-bottom:1px solid #999}
     .v-why{display:block;font-size:10pt;color:#333;margin-top:1.2mm}
@@ -269,7 +270,7 @@
       text-align:right;page-break-inside:avoid;break-inside:avoid;
       white-space:normal;overflow-wrap:anywhere;word-break:break-all;max-width:100%}
     .hint.hex span{white-space:normal;overflow-wrap:anywhere;word-break:break-all}
-    #previewWrap canvas{width:92mm !important;height:auto !important;max-width:100%;display:block;margin:0 auto}
+    .previewWrap canvas{width:125mm !important;height:auto !important;max-width:100%;display:block;margin:0 auto}
     .print-head{display:block;margin:0 0 2.5mm}
     .print-head .ph-1{font-size:13pt;font-weight:600}
     .print-head .ph-2{font-size:10pt;color:#333;margin-top:1mm}
@@ -406,11 +407,13 @@ function parseShp(buffer){
     recOffsets.push(p);
     const contentLen = dv.getInt32(p + 4, false) * 2;
     const cstart = p + 8;
+    if (contentLen < 4 || cstart + contentLen > buffer.byteLength) throw new Error("حدود سجل SHP غير صالحة.");
     const st = dv.getInt32(cstart, true);
     const f = { shapeType: st, parts: 0, points: 0, zeroSegments: 0, dupVertices: 0, closed: null };
     if (st === 3 || st === 5){
       const numParts = dv.getInt32(cstart + 36, true);
       const numPoints = dv.getInt32(cstart + 40, true);
+      if(numParts<0||numPoints<0||44+4*numParts+16*numPoints>contentLen) throw new Error("عدد الأجزاء أو الرؤوس مش مطابق لطول السجل.");
       f.parts = numParts; f.points = numPoints;
       const partsIdx = [];
       for (let i = 0; i < numParts; i++) partsIdx.push(dv.getInt32(cstart + 44 + i * 4, true));
@@ -419,6 +422,7 @@ function parseShp(buffer){
       for (let i = 0; i < numParts; i++){
         const a = partsIdx[i];
         const b = (i + 1 < numParts) ? partsIdx[i + 1] : numPoints;
+        if ((i===0 && a!==0) || a<0 || b<a || b>numPoints) throw new Error("ترتيب أجزاء السجل مش صالح.");
         ringRanges.push([a, b]);
       }
       f.rings = [];
@@ -553,7 +557,22 @@ function parsePrj(text){
 
 /* ---------- أدوات ---------- */
 const fmt = (n, d = 0) => Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const countForms = {
+  point:["نقطة","نقطتين","نقاط","واحدة"], line:["خط","خطين","خطوط","واحد"],
+  polygon:["مضلع","مضلعين","مضلعات","واحد"], ring:["حلقة","حلقتين","حلقات","واحدة"],
+  record:["سجل","سجلين","سجلات","واحد"], shape:["شكل","شكلين","أشكال","واحد"],
+  row:["صف","صفين","صفوف","واحد"], group:["مجموعة","مجموعتين","مجموعات","واحدة"],
+  field:["حقل","حقلين","حقول","واحد"], vertex:["رأس","رأسين","رؤوس","واحد"],
+  segment:["مقطع","مقطعين","مقاطع","واحد"], pair:["زوج","زوجين","أزواج","واحد"],
+  entry:["مدخل","مدخلين","مداخل","واحد"], table:["جدول","جدولين","جداول","واحد"]
+};
+function qty(n,kind){
+  const [one,two,many,unit]=countForms[kind];
+  return n===1 ? one+" "+unit : n===2 ? two : `${Number(n).toLocaleString("en-US")} ${n>=3&&n<=10?many:one}`;
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+const reportText = (s) => esc(s).replace(/(?:\u2066)?(\.(?:prj|dbf|cpg|shp|shx))(?:\u2069)?(?![A-Za-z])/gi,'<bdi dir="ltr">$1</bdi>');
 
 function fieldNameIssues(fields){
   const out = [];
@@ -585,10 +604,10 @@ function emptyCounts(rows, fields){
 }
 
 /* ---------- رسم الأشكال ---------- */
-function drawPreview(canvas, shpBuffer, shp, color){
+function drawPreview(canvas, shpBuffer, shp, color, prj){
   const dv = new DataView(shpBuffer);
   const [minX, minY, maxX, maxY] = shp.bbox;
-  const W = canvas.width, H = canvas.height, pad = 18;
+  const W = canvas.width, H = canvas.height, pad = 46;
   const spanX = (maxX - minX) || 1, spanY = (maxY - minY) || 1;
   const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
   const ox = (W - spanX * scale) / 2, oy = (H - spanY * scale) / 2;
@@ -597,7 +616,7 @@ function drawPreview(canvas, shpBuffer, shp, color){
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
-  ctx.lineWidth = 0.7;
+  ctx.lineWidth = 1.8;
   let p = 100;
   let drawn = 0;
   while (p + 8 <= shpBuffer.byteLength){
@@ -610,52 +629,47 @@ function drawPreview(canvas, shpBuffer, shp, color){
       const ptsStart = cstart + 44 + numParts * 4;
       const parts = [];
       for (let i = 0; i < numParts; i++) parts.push(dv.getInt32(cstart + 44 + i * 4, true));
+      ctx.beginPath();
       for (let i = 0; i < numParts; i++){
         const a = parts[i], b = (i + 1 < numParts) ? parts[i + 1] : numPoints;
-        ctx.beginPath();
         for (let k = a; k < b; k++){
           const x = X(dv.getFloat64(ptsStart + k * 16, true));
           const y = Y(dv.getFloat64(ptsStart + k * 16 + 8, true));
           if (k === a) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
-        if (st === 5){ ctx.closePath(); ctx.fillStyle = color + "33"; ctx.fill(); ctx.strokeStyle = color; ctx.stroke(); }
-        else { ctx.strokeStyle = color; ctx.stroke(); }
+        if (st === 5) ctx.closePath();
       }
+      if (st === 5){ctx.fillStyle=color+"33";ctx.fill("evenodd");}
+      ctx.strokeStyle=color; ctx.stroke();
     } else if (st === 1){
       const x = X(dv.getFloat64(cstart + 4, true)), y = Y(dv.getFloat64(cstart + 12, true));
-      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
     }
     drawn++;
     p = cstart + contentLen;
   }
-  try{
-    const ax = W - 30, ay = 34;
+  if (prj && drawn){
+    const ax = W-30, ay = 26;
     ctx.save();
-    ctx.strokeStyle = "#3b4a55"; ctx.fillStyle = "#3b4a55"; ctx.lineWidth = 0.9;
-    ctx.beginPath(); ctx.moveTo(ax, ay + 14); ctx.lineTo(ax, ay - 10); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(ax, ay - 14); ctx.lineTo(ax - 4, ay - 6); ctx.lineTo(ax + 4, ay - 6); ctx.closePath(); ctx.fill();
-    ctx.font = "11px Tahoma, Arial"; ctx.textAlign = "center"; ctx.fillText("ش", ax, ay + 28);
-    const latMid = (minY + maxY) / 2;
-    const kmPerDeg = 111.32 * Math.cos(latMid * Math.PI / 180);
-    const steps = [1,2,5,10,20,50,100,200,500,1000];
-    const km = steps.find(s => s >= (spanX * kmPerDeg) / 4) || 1000;
-    const barPx = km * (scale / kmPerDeg);
-    const bx = pad, by = H - 22;
-    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(bx, by - 3); ctx.lineTo(bx, by + 3);
-    ctx.moveTo(bx + barPx, by - 3); ctx.lineTo(bx + barPx, by + 3); ctx.stroke();
-    const lbl = km + " كم";
-    ctx.textBaseline = "alphabetic";
-    const lw = ctx.measureText(lbl).width;
-    if (bx + barPx + 22 + lw <= W - 6){
-      ctx.textAlign = "left";
-      ctx.fillText(lbl, bx + barPx + 22, by - 1);
-    }else{
-      ctx.textAlign = "right";
-      ctx.fillText(lbl, bx + barPx, by - 9);
+    ctx.strokeStyle = "#172832"; ctx.fillStyle = "#172832"; ctx.lineWidth = 2.5;
+    ctx.beginPath();ctx.moveTo(ax,ay+28);ctx.lineTo(ax,ay+3);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(ax,ay-3);ctx.lineTo(ax-7,ay+10);ctx.lineTo(ax+7,ay+10);ctx.closePath();ctx.fill();
+    ctx.font = "bold 20px Arial";ctx.textAlign="center";ctx.fillText("N",ax,ay+52);
+    const metre = prj.isProjected ? (/^met(?:er|re)s?$/i.test(prj.unit||"") ? 1 : null)
+      : 111320*Math.cos((minY+maxY)*Math.PI/360);
+    if(metre && metre>0 && maxX>minX){
+      const max = W*0.28/scale*metre;
+      const power = Math.pow(10,Math.floor(Math.log10(max)));
+      const length = [5,2,1].map(m=>m*power).find(m=>m<=max);
+      if(length){
+        const bx=28, by=H-25, px=length*scale/metre;
+        ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(bx+px,by);ctx.moveTo(bx,by-6);ctx.lineTo(bx,by+6);ctx.moveTo(bx+px,by-6);ctx.lineTo(bx+px,by+6);ctx.stroke();
+        ctx.font="bold 19px Arial";ctx.textAlign="left";ctx.direction="ltr";
+        ctx.fillText(length>=1000?`${fmt(length/1000, length%1000?1:0)} km`:`${Number(length.toPrecision(2))} m`,bx+px+12,by+6);
+      }
     }
     ctx.restore();
-  }catch(e){}
+  }
   return drawn;
 }
 
@@ -743,15 +757,12 @@ function selfCrossings(rings){
   return hits;
 }
 function ringRoles(rings){
-  const roles = rings.map(() => "outer");
-  const order = rings.map((r, i) => ({ i, a: Math.abs(ringArea(r)) })).filter(o => o.a > 0).sort((x, y) => y.a - x.a);
-  if (!order.length) return roles;
-  const outer = order[0].i;
-  rings.forEach((r, i) => {
-    if (i === outer) return;
-    roles[i] = (r.length && pointInRing(r[0], rings[outer])) ? "hole" : "outer";
+  const size=rings.map(r=>Math.abs(ringArea(r)));
+  return rings.map((ring,i)=>{
+    if(!size[i]) return "outer";
+    const depth=rings.reduce((n,r,j)=>n+(size[j]>size[i] && pointInRing(ring[0],r)?1:0),0);
+    return depth%2?"hole":"outer";
   });
-  return roles;
 }
 
 async function analyzeGeometry(shp, onProgress){
@@ -791,9 +802,9 @@ async function analyzeGeometry(shp, onProgress){
         if (roles[ri] === "hole" && a < 0){ reversedHole++; if (!firstRev) firstRev = fi + 1; }
       });
     }
-    if (open) out.push({ level: "bad", text: `${fmt(open)} حلقة مش مقفولة (أول نقطة مش زي آخر نقطة).` });
-    if (reversedOuter) out.push({ level: "warn", text: `${fmt(reversedOuter)} حلقة خارجية اتجاهها عكس عقارب الساعة، والمفروض مع عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
-    if (reversedHole) out.push({ level: "warn", text: `${fmt(reversedHole)} حلقة داخلية (فتحة) اتجاهها مع عقارب الساعة، والمفروض عكس عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
+    if (open) out.push({ level: "bad", text: `${qty(open,"ring")} مش مقفولة (أول نقطة مش زي آخر نقطة).` });
+    if (reversedOuter) out.push({ level: "warn", text: `${qty(reversedOuter,"ring")} في الحدود الخارجية اتجاهها عكس عقارب الساعة، والمفروض مع عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
+    if (reversedHole) out.push({ level: "warn", text: `${qty(reversedHole,"ring")} من حلقات الفتحات اتجاهها مع عقارب الساعة، والمفروض عكس عقارب الساعة (أولهم الشكل ${fmt(firstRev)}).` });
   }
 
   /* تقاطع ذاتي داخل الشكل الواحد */
@@ -871,7 +882,7 @@ async function analyzeGeometry(shp, onProgress){
         if (hit){ overlap++; if (!firstPair) firstPair = `${fmt(items[a].i+1)} و${fmt(items[b].i+1)}`; }
       }
     }
-    if (overlap) out.push({ level: "bad", text: `${fmt(overlap)} زوج من المضلعات بيتراكب (أولهم الشكل ${firstPair}).` });
+    if (overlap) out.push({ level: "bad", text: `فيه مضلعات بتتراكب: ${qty(overlap,"pair")} (أولهم الشكل ${firstPair}).` });
 
     /* أشكال رفيعة: مساحة صغيرة بالنسبة للمحيط */
     let slivers = 0;
@@ -880,29 +891,32 @@ async function analyzeGeometry(shp, onProgress){
       const a = Math.abs(ringArea(r)), per = ringPerimeter(r);
       if (a > 0 && per > 0 && a / (per * per) < 0.002) slivers++;
     }
-    if (slivers) out.push({ level: "warn", text: `${fmt(slivers)} شكل رفيع جدًا (سلافر): مساحته صغيرة جدًا بالنسبة لمحيطه.` });
+    if (slivers) out.push({ level: "warn", text: `أشكال رفيعة جدًا: ${qty(slivers,"shape")}: مساحته صغيرة جدًا بالنسبة لمحيطه.` });
   }
   return out;
 }
 
 async function renderReport(state){
   const { zipName, files, shp, dbf, prj, shpName, counts } = state;
-  const rep = document.getElementById("report");
+  const rep = state.target || document.getElementById("report");
   const issues = [];
   
 const REM = (t, level) => {
   if (level === "ok") return null;
-  if (t.includes("حالة الإسقاط")) return null;   /* السطر ده بيشرح حالته بنفسه */
-  if (t.includes(".prj")) return ["الملف مفيهوش تعريف الإسقاط، فالأداة مش عارفة الإحداثيات بنظام إيه.","حدّد الإسقاط من ArcGIS (Define Projection)، أو أعد التحويل من هنا."];
-  if (t.includes(".cpg")) return ["مفيش ملف يحدد ترميز الحروف، فالعربي بيطلع مشوّه في ArcGIS.","أعد التصدير من هنا، أو أضف ملف .cpg بترميز UTF-8."];
-  if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز ١٢٥٢ فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
+  if (t.includes("حالة الإسقاط") || t.includes("دي قرينة") || t.includes("بس ملف") || t.includes("مش مفهوم")) return null;
+  if (t.includes("لا يوجد ملف") && t.includes(".prj")) return null;
+  if (t.includes(".shx") && !t.includes("غير موجود")) return ["الفهرس مش مطابق لمواضع السجلات في .shp.","أعد تصدير الحزمة من ArcGIS Pro؛ تغيير الإسقاط مش هيصلّح الفهرس."];
+  if (t.includes(".cpg") && (t.includes("لا يوجد ملف") || t.includes("غير موجود"))) return ["مفيش ملف يحدد ترميز الجدول.","حدّد ترميز الجدول الفعلي قبل ما تضيف .cpg."];
+  if (t.includes("مش مقفولة") || t.includes("اتجاهها") || t.includes("مكررة متتالية") || t.includes("بطول صفر")) return ["المشكلة في ترتيب رؤوس الجزء أو في تكرارها.","لو ظهر زر التصليح، الأداة تقدر تعالج السجلات المحددة. لو مش ظاهر، راجع هندسة الجزء يدويًا."];
+  if (t.includes("بتتراكب") || t.includes("بيتقاطع مع نفسه")) return ["حدود الشكل أو أكثر من شكل بتتقاطع.","راجع حدود الأشكال في ArcGIS Pro. الأداة مش بتختار حدود بديلة تلقائيًا."];
+  if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز 1252 فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
   if (t.includes("غير موجود") && t.includes(".dbf")) return ["ملف الجدول .dbf هو نص البيانات، ومن غيره ArcGIS مش هيفتح الطبقة.","أعد تصدير الحزمة كاملة من هنا، أو اضغط الملفات الخمسة مع بعض في ZIP واحد."];
   if (t.includes("غير موجود") && t.includes(".prj")) return ["ملف .prj هو تعريف الإسقاط، ومن غيره ArcGIS مش عارف الإحداثيات بنظام إيه.","أعد التصدير من هنا، والأداة بتكتب .prj مع كل ملف."];
   if (t.includes("غير موجود")) return ["الحزمة ناقصة ملف من ملفات Shapefile الأساسية.","اضغط الملفات الخمسة مع بعض في ZIP واحد وأعد الرفع."];
   if (t.includes("اسم حقل فيه حروف عربية")) return ["Shapefile مش بيقبل أسماء حقول عربية، والأداة بتحوّلها لاتيني لما تحوّل من هنا.","أعد التحويل من هنا، أو غيّر اسم الحقل في ArcGIS لاسم لاتيني قصير."];
   if (t.includes("أطول من عشرة")) return ["حد اسم الحقل في dbf عشرة حروف، والزيادة بتتقص وبتلخبط الأعمدة.","قصّ الاسم لعشرة حروف من ArcGIS، أو أعد التحويل من هنا."];
   if (t.includes("مكرّرة")) return ["حقلين بنفس الاسم، فـ ArcGIS بيفتح واحد ويسيب التاني.","غيّر اسم واحد منهم من ArcGIS، أو أعد التحويل من هنا."];
-  if (t.includes("طول حقل")) return ["طول الحقل النصي لازم يكون من ١ إلى ٢٥٤.","أعد التحويل من هنا، والأداة بتحسب الطول من المحتوى."];
+  if (t.includes("طول حقل")) return ["طول الحقل النصي لازم يكون من 1 إلى 254.","أعد التحويل من هنا، والأداة بتحسب الطول من المحتوى."];
   if (t.includes("بالدرجات، بس ملف") ) return ["ملف ⁦.prj⁩ بيقول إن الإحداثيات أمتار، والأرقام نفسها درجات.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁦.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
   if (t.includes("كبيرة (متر)، بس ملف")) return ["ملف ⁦.prj⁩ بيقول درجات، والأرقام نفسها بالمتر.","اختر الإسقاط الصح وقت التحويل، أو بدّل ملف ⁦.prj⁩ بالإسقاط اللي الأرقام بتاعته فعلًا."];
   if (t.includes("Z أو M")) return ["الملف متسجّل ثلاثي الأبعاد أو فيه قيم M، وده مش مطلوب لنقاط عادية.","صدّر النقاط ثنائية الأبعاد من ArcGIS، أو أعد التحويل من هنا."];
@@ -913,6 +927,53 @@ const REM = (t, level) => {
 };
 
 /* فحص النطاق المعلن في .prj: نحسب الإحداثيات على النطاق ونشوفها جوه مداه */
+const EGY_POLY = [[[34.5173,28.0143],[34.4944,28.0008],[34.5026,27.9451],[34.5543,27.9116],[34.6203,27.9193],[34.5862,27.9516],[34.5892,27.9689],[34.538,27.9634],[34.5037,27.9805],[34.503,27.9926],[34.5517,27.9934],[34.543,28.0104],[34.5173,28.0143]],[[34.2238,31.3154],[33.9892,31.1983],[33.6795,31.1187],[33.5049,31.1212],[33.3932,31.1822],[33.2734,31.2148],[33.4708,31.1405],[33.4853,31.1277],[33.4731,31.1305],[33.4596,31.0791],[33.3692,31.1116],[33.1996,31.0693],[33.2197,31.0574],[33.1601,31.0416],[33.1404,31.0417],[33.1483,31.0792],[33.1215,31.0925],[33.1222,31.1076],[33.0949,31.1097],[33.1162,31.1138],[33.098,31.1257],[33.1155,31.1426],[33.1505,31.1208],[33.0927,31.1812],[33.0266,31.1514],[32.9898,31.1051],[32.9552,31.1],[33.0233,31.0879],[33.0296,31.1118],[33.0634,31.1207],[33.0548,31.0909],[33.0122,31.0795],[33.009,31.0669],[33.0267,31.0641],[33.008,31.0494],[32.9596,31.0573],[32.977,31.0604],[32.9838,31.0857],[32.9426,31.0978],[32.9332,31.0838],[32.8696,31.0904],[32.7876,31.0435],[32.7517,31.046],[32.7142,31.0276],[32.7004,31.0322],[32.7167,31.0485],[32.6765,31.0527],[32.8017,31.0845],[32.9278,31.1358],[32.9227,31.1497],[32.7585,31.0732],[32.6065,31.0574],[32.5551,31.0774],[32.5052,31.1235],[32.4825,31.1128],[32.4797,31.1305],[32.5037,31.1253],[32.465,31.1664],[32.3651,31.2273],[32.3372,31.1874],[32.3102,31.0938],[32.3199,30.8125],[32.3551,30.697],[32.3333,30.5851],[32.3606,30.4321],[32.401,30.3713],[32.4401,30.351],[32.4514,30.2843],[32.5354,30.2652],[32.5738,30.211],[32.5884,29.9728],[32.5593,29.9266],[32.6337,29.8691],[32.609,29.8219],[32.696,29.7308],[32.679,29.5992],[32.7109,29.5845],[32.7264,29.5501],[32.7196,29.5074],[32.7364,29.4898],[32.7175,29.4474],[32.7321,29.4474],[32.7205,29.4512],[32.7348,29.4781],[32.744,29.446],[32.8187,29.4035],[32.8304,29.3149],[32.869,29.2896],[32.8846,29.2339],[32.9513,29.2031],[33.0778,29.0854],[33.0978,29.0474],[33.1812,29.0002],[33.1701,28.9451],[33.1887,28.9197],[33.174,28.8971],[33.1753,28.8485],[33.2311,28.7686],[33.1983,28.6707],[33.2227,28.6289],[33.2065,28.6201],[33.2194,28.618],[33.2417,28.5551],[33.2543,28.5495],[33.2346,28.5791],[33.2599,28.5801],[33.2709,28.5501],[33.259,28.5424],[33.3068,28.489],[33.3645,28.4549],[33.4046,28.3892],[33.5673,28.2934],[33.5931,28.2441],[33.6231,28.2275],[33.6284,28.1804],[33.6667,28.1631],[33.7088,28.0706],[33.7599,28.0484],[33.7636,28.0174],[33.8796,27.9306],[33.9137,27.9365],[33.9525,27.8864],[33.9857,27.8837],[34.092,27.7867],[34.187,27.7842],[34.251,27.7241],[34.2557,27.7657],[34.2234,27.7622],[34.2055,27.7887],[34.2578,27.7885],[34.2729,27.8536],[34.2885,27.8484],[34.2944,27.8622],[34.3166,27.8483],[34.3283,27.9118],[34.3664,27.9158],[34.3844,27.9513],[34.4324,27.9865],[34.4424,28.027],[34.4275,28.0829],[34.4495,28.1726],[34.4106,28.2334],[34.4097,28.3202],[34.4416,28.3592],[34.4731,28.4606],[34.487,28.4777],[34.512,28.4775],[34.5191,28.553],[34.5519,28.6109],[34.5755,28.6238],[34.5749,28.6516],[34.627,28.7307],[34.6209,28.8361],[34.6484,28.8651],[34.6393,28.9493],[34.6868,28.9835],[34.6639,29.046],[34.6917,29.1617],[34.7187,29.1724],[34.7385,29.2091],[34.7418,29.3112],[34.7783,29.3402],[34.8591,29.4722],[34.9036,29.4935],[34.8664,29.5976],[34.8803,29.6487],[34.8582,29.6859],[34.8342,29.8051],[34.6139,30.3681],[34.5427,30.413],[34.5537,30.4979],[34.5156,30.5336],[34.519,30.6033],[34.4964,30.6809],[34.4034,30.8583],[34.2238,31.3154]],[[25.1421,31.6714],[25.084,31.6154],[25.0763,31.5511],[24.9393,31.4686],[24.9341,31.4227],[24.8683,31.375],[24.8842,31.23],[24.8694,31.1564],[24.9117,31.015],[25.0192,30.7875],[24.9286,30.5111],[24.8489,30.3928],[24.7808,30.3339],[24.7194,30.2181],[24.7064,30.1561],[24.8347,29.8767],[24.8125,29.7844],[24.8869,29.6639],[24.8775,29.5064],[24.9978,29.2489],[25.0,22.0],[31.315,22.0],[31.365,22.1316],[31.4698,22.2249],[31.5062,22.1852],[31.4339,22.0856],[31.3989,22.0],[36.8804,22.0],[36.8923,22.0663],[36.842,22.086],[36.7711,22.1714],[36.7586,22.1592],[36.7214,22.1634],[36.5759,22.2919],[36.4456,22.354],[36.4179,22.432],[36.3793,22.4416],[36.3091,22.4935],[36.2583,22.6136],[36.1797,22.6637],[36.0414,22.6765],[35.9682,22.7032],[35.9434,22.6876],[35.9356,22.7114],[35.9186,22.6925],[35.9267,22.7091],[35.896,22.7138],[35.8874,22.7366],[35.8485,22.7596],[35.7911,22.8461],[35.7919,22.8265],[35.768,22.839],[35.7734,22.8634],[35.7869,22.85],[35.7763,22.879],[35.7548,22.8732],[35.7584,22.8469],[35.6838,22.9482],[35.6665,22.9452],[35.6572,23.067],[35.6255,23.1414],[35.5707,23.2123],[35.5512,23.3714],[35.4809,23.5037],[35.5069,23.5872],[35.4884,23.586],[35.4908,23.6006],[35.5021,23.5956],[35.4872,23.6461],[35.5097,23.6328],[35.5122,23.6815],[35.5012,23.7426],[35.4846,23.755],[35.5022,23.7648],[35.5089,23.7525],[35.5123,23.7739],[35.5024,23.7861],[35.485,23.7684],[35.4877,23.7855],[35.4731,23.782],[35.4882,23.8684],[35.4733,23.9308],[35.5136,23.9777],[35.5583,23.9583],[35.51,23.9261],[35.5611,23.9562],[35.5883,23.9313],[35.6416,23.9306],[35.6911,23.9092],[35.752,23.9384],[35.7859,23.8943],[35.7932,23.9084],[35.7595,23.9626],[35.7208,23.9911],[35.6009,24.0158],[35.5882,24.0786],[35.5557,24.1083],[35.503,24.1394],[35.4906,24.1363],[35.5122,24.1131],[35.4955,24.1081],[35.4934,24.128],[35.4311,24.186],[35.4072,24.2541],[35.3568,24.3175],[35.3186,24.3605],[35.297,24.3589],[35.2356,24.3998],[35.1909,24.4719],[35.1374,24.5126],[35.1456,24.5542],[35.166,24.5649],[35.1295,24.6101],[35.1122,24.6095],[35.0985,24.6425],[35.1092,24.6641],[35.0863,24.6778],[35.0709,24.7538],[34.9933,24.8305],[34.9868,24.8948],[34.9363,24.9596],[34.9448,24.9964],[34.8831,25.0866],[34.8509,25.1657],[34.8071,25.2048],[34.7909,25.2575],[34.7518,25.3003],[34.7299,25.3714],[34.6985,25.4031],[34.6764,25.4853],[34.6279,25.5306],[34.642,25.5355],[34.6367,25.5742],[34.5873,25.6207],[34.5413,25.7462],[34.4129,25.8666],[34.3964,25.9377],[34.3432,25.9869],[34.3135,26.0648],[34.2831,26.0978],[34.2866,26.116],[34.2449,26.1556],[34.1882,26.278],[34.1836,26.3198],[34.1076,26.4121],[34.0182,26.6101],[33.9357,26.6683],[33.9412,26.74],[33.9607,26.7505],[33.937,26.7815],[33.9435,26.8289],[33.9664,26.8624],[33.9954,26.839],[34.0036,26.8533],[33.9886,26.877],[33.9963,26.9006],[33.969,26.8907],[33.8989,26.9933],[33.9108,27.0065],[33.8836,27.0375],[33.9063,27.0447],[33.899,27.0606],[33.8302,27.1031],[33.8271,27.1777],[33.8521,27.2008],[33.8489,27.2481],[33.6955,27.3341],[33.6782,27.4171],[33.6356,27.4552],[33.6207,27.4968],[33.5595,27.5255],[33.5591,27.5881],[33.4947,27.6421],[33.5262,27.6792],[33.5621,27.6575],[33.5586,27.6778],[33.5859,27.6432],[33.5942,27.6505],[33.538,27.7054],[33.5555,27.7613],[33.5198,27.7501],[33.4694,27.8088],[33.4778,27.8348],[33.5571,27.8165],[33.5754,27.7877],[33.5885,27.7941],[33.5845,27.8473],[33.4782,27.9906],[33.4157,28.0326],[33.3755,28.0318],[33.3399,28.0537],[33.3369,28.084],[33.2789,28.1379],[33.243,28.1451],[33.2425,28.1702],[33.1849,28.2188],[33.1517,28.2792],[33.1258,28.2914],[33.1092,28.3567],[33.0571,28.3935],[32.9989,28.4891],[32.9723,28.4973],[32.9296,28.5519],[32.866,28.5734],[32.8323,28.7294],[32.8076,28.7727],[32.7481,28.8054],[32.6878,28.8704],[32.6638,28.9343],[32.6222,28.9793],[32.6234,29.0543],[32.6543,29.0757],[32.6663,29.1122],[32.6253,29.2052],[32.6307,29.2368],[32.5939,29.3412],[32.5658,29.3839],[32.3825,29.5251],[32.3428,29.5917],[32.372,29.6438],[32.3562,29.6405],[32.3491,29.6554],[32.3703,29.6503],[32.3627,29.6821],[32.5097,29.8603],[32.4792,29.8619],[32.4596,29.8912],[32.4765,29.9365],[32.525,29.9549],[32.54,29.9403],[32.5279,29.954],[32.5585,29.9593],[32.5623,29.9336],[32.5851,29.9756],[32.5631,30.1917],[32.5356,30.1966],[32.5168,30.2247],[32.5245,30.2452],[32.4607,30.2638],[32.4713,30.2413],[32.4313,30.2382],[32.4066,30.2781],[32.3456,30.2869],[32.3019,30.3428],[32.311,30.402],[32.3567,30.4121],[32.3336,30.5167],[32.2692,30.5857],[32.3065,30.5879],[32.3423,30.7029],[32.3138,30.7897],[32.2995,31.2548],[32.3428,31.3],[32.3115,31.2729],[32.173,31.3047],[32.0051,31.4093],[31.9514,31.503],[31.9871,31.4765],[31.9923,31.4513],[31.9973,31.4648],[31.9974,31.4437],[31.9975,31.4664],[31.9348,31.5176],[31.8438,31.5278],[31.7642,31.485],[31.7702,31.4512],[31.7503,31.4637],[31.7536,31.4829],[31.5674,31.4426],[31.2392,31.5697],[31.1318,31.5984],[31.0513,31.5998],[30.5323,31.4587],[30.4439,31.4583],[30.3761,31.4787],[30.308,31.3458],[30.2377,31.2923],[30.1794,31.2679],[30.1243,31.2711],[30.0855,31.2829],[30.0673,31.3179],[30.0854,31.3323],[30.0694,31.3294],[29.9003,31.2022],[29.8762,31.2113],[29.8464,31.1655],[29.8695,31.1994],[29.8799,31.1844],[29.8312,31.143],[29.7939,31.1344],[29.7852,31.1453],[29.8057,31.1556],[29.7854,31.1477],[29.7405,31.1022],[29.4771,30.9367],[29.2185,30.8391],[29.0435,30.8193],[28.9624,30.8401],[28.9524,30.8542],[28.9842,30.8493],[28.9064,30.8753],[28.8378,30.9215],[28.8308,30.9527],[28.7679,30.9664],[28.7627,30.9843],[28.6077,31.0159],[28.5572,31.0527],[28.5133,31.0515],[28.4329,31.088],[28.3161,31.0674],[28.2024,31.0732],[28.1572,31.092],[27.9296,31.0968],[27.8958,31.1182],[27.8592,31.246],[27.8191,31.2148],[27.6758,31.1772],[27.6429,31.18],[27.6367,31.1961],[27.446,31.2156],[27.3858,31.2621],[27.3402,31.3728],[27.182,31.359],[27.1824,31.3714],[27.2259,31.3692],[27.0779,31.3829],[27.0636,31.4067],[27.0112,31.4117],[26.9834,31.4422],[26.8364,31.442],[26.752,31.4836],[26.587,31.4888],[26.5575,31.5057],[26.4957,31.4951],[25.9069,31.6281],[25.497,31.5184],[25.2795,31.507],[25.1669,31.5413],[25.1599,31.5595],[25.18,31.5703],[25.1506,31.6158],[25.1421,31.6714]]];
+function inEgypt(lon, lat){
+  for (const ring of EGY_POLY){
+    let c = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+      const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) c = !c;
+    }
+    if (c) return true;
+  }
+  return false;
+}
+
+/* العمران: مجموع السكان في خلية 0.25° (بالألف) من GeoNames، للتفرقة بين نطاقين الاتنين على أرض مصر */
+const EGY_DENS = new Map([[152,27],[184,5],[356,25],[553,380],[605,471],[709,96],[760,55],[769,10],[797,27],[804,166],[812,463],[864,594],[916,47],[917,129],[966,217],[967,99],[968,253],[975,25],[1017,242],[1018,38],[1067,77],[1068,526],[1077,54],[1119,258],[1120,134],[1129,4],[1157,5],[1170,551],[1171,160],[1221,218],[1222,112],[1232,15],[1233,207],[1273,376],[1325,136],[1339,38],[1377,301],[1388,38],[1421,16],[1428,142],[1429,198],[1438,45],[1443,8],[1481,144],[1493,5],[1533,310],[1564,25],[1585,143],[1586,535],[1592,47],[1600,5],[1636,110],[1637,726],[1638,58],[1639,27],[1653,1],[1691,107],[1695,91],[1742,456],[1743,476],[1748,700],[1794,14613],[1795,3975],[1796,125],[1843,41],[1844,72],[1845,328],[1846,334],[1847,150],[1848,431],[1851,35],[1894,23],[1896,28],[1897,149],[1898,573],[1899,324],[1900,851],[1901,248],[1902,33],[1903,429],[1941,7],[1943,18],[1944,68],[1946,74],[1947,83],[1948,202],[1949,190],[1950,1257],[1951,252],[1952,98],[1953,82],[1954,23],[1955,32],[1991,28],[1997,5264],[1998,182],[1999,380],[2000,367],[2001,267],[2002,117],[2003,963],[2004,361],[2005,320],[2006,162],[2007,230],[2010,26],[2013,199],[2014,27],[2036,20],[2038,179],[2050,38],[2051,479],[2052,44],[2053,45],[2054,58],[2056,184],[2057,337],[2059,1132],[2066,44],[2082,17],[2085,38],[2105,60],[2106,51],[2109,48]]);
+function densityAt(lon, lat){
+  const ci = Math.floor((lon - 24.5) / 0.25), ri = Math.floor((lat - 21.5) / 0.25);
+  if (ci < 0 || ci >= 52 || ri < 0 || ri >= 44) return 0;
+  return EGY_DENS.get(ri * 52 + ci) || 0;
+}
+function sampledXY(shp, buffer){
+  const dv=new DataView(buffer), out=[];
+  const stride=Math.max(1,Math.floor(shp.features.length/80));
+  for(let i=0;i<shp.features.length && out.length<400;i+=stride){
+    const f=shp.features[i];
+    if(f.shapeType===1){ const p=shp.recOffsets[i]+12; out.push([dv.getFloat64(p,true),dv.getFloat64(p+8,true)]); }
+    else for(const ring of (f.rings||[])){
+      const step=Math.max(1,Math.floor(ring.length/10));
+      for(let j=0;j<ring.length && out.length<400;j+=step) out.push(ring[j]);
+    }
+  }
+  return out;
+}
+function egyptZoneEvidence(shp, buffer, declared){
+  const xy=sampledXY(shp,buffer);
+  if(!xy.length || xy.some(([x,y])=>!Number.isFinite(x)||!Number.isFinite(y)||x<100000||x>1000000||y<2350000||y>3540000)) return null;
+  const plausibility=z=>{
+    const pts=xy.map(([x,y])=>utmToLatLon(x,y,z));
+    const land=pts.filter(p=>inEgypt(p.lon,p.lat)).length/pts.length;
+    const dense=pts.reduce((n,p)=>n+densityAt(p.lon,p.lat),0);
+    return {z,land,dense};
+  };
+  const own=plausibility(declared);
+  const next=[34,35,36,37].filter(z=>z!==declared).map(plausibility).filter(v=>v.land>=0.8).sort((a,b)=>b.dense-a.dense)[0];
+  if(!next) return null;
+  return own.land<0.8 || (next.dense>0 && next.dense>=1.5*own.dense) ? next.z : null;
+}
 function utmZoneOf(prj){
   if (!prj) return null;
   const m = String(prj.epsg || "").match(/^326(\d{2})$/);
@@ -944,11 +1005,12 @@ function utmToLatLon(e, n, zone){
 const add = (level, text) => issues.push({ level, text });
 
   // ملفات
-  const present = Object.keys(files).map(n => n.split("/").pop().toLowerCase());
+  const base = (state.shpKey || shpName).replace(/\.shp$/i, "").toLowerCase();
+  const present = Object.keys(files).map(n => n.toLowerCase());
   const need = [".shp", ".shx", ".dbf", ".prj"];
-  for (const ext of need) if (!present.includes(shpName.toLowerCase() + ext))
+  for (const ext of need) if (!present.includes(base + ext))
     add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁦${ext}⁩ غير موجود${ext === ".dbf" ? "، والجدول هو نص البيانات؛ ArcGIS مش هيفتح الطبقة من غيره" : ""}.`);
-  if (present.includes(shpName.toLowerCase() + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
+  if (present.includes(base + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
 
   // ترميز الحروف: القيم اللي مش هتعدّي للـ ArcGIS
   if (dbf){
@@ -984,7 +1046,7 @@ const add = (level, text) => issues.push({ level, text });
   if (shp && [11,13,15,18,21,23,25,28,31].includes(shp.shapeType))
     add("warn", "الشكل فيه Z أو M، والأفضل نقطة ثنائية الأبعاد.");
 
-  if (!present.includes(shpName.toLowerCase() + ".cpg") && dbf && dbf.fields.some(f => f.type === "C"))
+  if (!present.includes(base + ".cpg") && dbf && dbf.fields.some(f => f.type === "C"))
     add("warn", "لا يوجد ملف ⁦.cpg⁩؛ قد تظهر الحروف العربية مشوّهة في ⁦ArcGIS⁩.");
 
   // الإسقاط
@@ -1013,6 +1075,8 @@ const add = (level, text) => issues.push({ level, text });
       /* النطاق المعلن: لو الأرقام بتطلع برّه مداه، غالبًا النطاق غلط */
       const uz = utmZoneOf(prj);
       if (prj.isProjected && uz && !degLike){
+        const alt = egyptZoneEvidence(shp, state.shpBuffer, uz);
+        if(alt) add("warn", `لو الطبقة دي داخل مصر، موقعها على UTM ${alt}N أرجح من UTM ${uz}N المعلن في ⁦.prj⁩. دي قرينة مش إثبات: قارنها بطبقة مرجعية قبل أي تعديل.`);
         const cm = uz * 6 - 183;
         const corners = [[b[0], b[1]], [b[2], b[3]], [b[0], b[3]], [b[2], b[1]]];
         const out = corners.map(([x, y]) => utmToLatLon(x, y, uz)).filter(ll => ll.lon < cm - 3 || ll.lon > cm + 3);
@@ -1029,15 +1093,15 @@ const add = (level, text) => issues.push({ level, text });
   if (projStateKind === "none")
     issues.unshift({ level: "bad", text: "حالة الإسقاط: غير معرّف. الإحداثيات نفسها مش متغيّرة؛ المطلوب تعريف الإسقاط (Define Projection) من غير أي تحويل، والأرقام بتفضل زي ما هي." });
   else if (projStateKind === "mismatch")
-    issues.unshift({ level: "bad", text: "حالة الإسقاط: معلن في .prj لكن الأرقام تخالفه. ده مش تعريف ناقص: الملف محتاج تحويل إحداثيات (Project)، والأرقام هتتغيّر. تعريف الإسقاط على حاله مش هيصلّحه." });
+    issues.unshift({ level: "bad", text: "حالة الإسقاط: معلن في .prj لكن الأرقام تخالفه. ده مش تعريف ناقص: تأكد الأول من نظام الإحداثيات الفعلي. لو المطلوب إخراج الطبقة في إسقاط مختلف، استخدم Project بعد تصحيح تعريف المصدر؛ التحويل هيغيّر الأرقام." });
   else
-    issues.unshift({ level: "ok", text: "حالة الإسقاط: معلن في .prj ومطابق للأرقام." });
+    issues.unshift({ level: "ok", text: "حالة الإسقاط: معلن في ⁦.prj⁩. شكل الأرقام مناسب لوحدات الإسقاط، لكنه ما يثبتش النطاق." });
 
   // الطبقة الفاضية
   if (shp && !shp.features.length)
     add("bad", "الطبقة فيها 0 شكل: ملف SHP مفيهوش أي سجل هندسي، وArcGIS هيفتحها فاضية.");
   else if (shp && shp.features.length && shp.features.every(f => !f.points && !(f.rings && f.rings.length)))
-    add("bad", `الطبقة فيها ${fmt(shp.features.length)} سجل من غير هندسة (كلهم فاضيين).`);
+    add("bad", `الطبقة فيها ${qty(shp.features.length,"record")} من غير هندسة (كلهم فاضيين).`);
 
   // طول الملف المعلن في الرأس مقابل الطول الحقيقي
   if (shp && shp.declaredLen !== shp.actualLen)
@@ -1045,7 +1109,7 @@ const add = (level, text) => issues.push({ level, text });
 
   // جدول ⁦.shx⁩: الإزاحات لازم تطابق مواضع السجلات في ⁦.shp⁩
   if (shp && files && shp.recOffsets){
-    const shxKey = Object.keys(files).find(n => n.toLowerCase() === (shpName.toLowerCase() + ".shx"));
+    const shxKey = Object.keys(files).find(n => n.toLowerCase() === (base + ".shx"));
     if (shxKey){
       const sb = files[shxKey];
       const sBuf = sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.byteLength);
@@ -1072,24 +1136,24 @@ const add = (level, text) => issues.push({ level, text });
   // الحقول
   const fIssues = dbf ? fieldNameIssues(dbf.fields) : [];
   fIssues.forEach(t => add("bad", t));
-  if (dbf && !fIssues.length) add("ok", `أسماء الحقول وأنواعها مطابقة لقواعد Shapefile (${dbf.fields.length} حقلًا).`);
+  if (dbf && !fIssues.length) add("ok", `أسماء الحقول وأنواعها مطابقة لقواعد Shapefile (${qty(dbf.fields.length,"field")}).`);
 
   // السجلات
   if (dbf && shp){
     if (dbf.numRecords === shp.features.length) add("ok", `عدد السجلات في الجدول (${fmt(dbf.numRecords)}) يطابق عدد الأشكال في ملف SHP.`);
-    else add("bad", `عدم تطابق: الجدول فيه ${fmt(dbf.numRecords)} سجلًا وSHP فيه ${fmt(shp.features.length)} شكلًا.`);
+    else add("bad", `عدم تطابق: الجدول فيه ${qty(dbf.numRecords,"record")} وSHP فيه ${qty(shp.features.length,"shape")}.`);
   }
   const deleted = dbf ? dbf.rows.filter(r => r._deleted).length : 0;
-  if (deleted) add("warn", `فيه ${fmt(deleted)} سجل متعلّم كمحذوف في الجدول.`);
+  if (deleted) add("warn", `فيه ${qty(deleted,"record")} متعلّم كمحذوف في الجدول.`);
 
   // الهندسة
   if (shp){
     const zero = shp.features.reduce((s, f) => s + f.zeroSegments, 0);
     const dup  = shp.features.reduce((s, f) => s + f.dupVertices, 0);
     const open = shp.features.filter(f => f.closed === false).length;
-    if (zero) add("bad", `${fmt(zero)} مقطع بطول صفر داخل الأشكال.`);
-    if (dup)  add("warn", `${fmt(dup)} رأسًا مكررًا متتاليًا.`);
-    if (open) add("bad", `${fmt(open)} مضلعًا غير مغلق.`);
+    if (zero) add("bad", `مقاطع بطول صفر: ${qty(zero,"segment")} داخل الأشكال.`);
+    if (dup)  add("warn", `رؤوس مكررة متتالية: ${qty(dup,"vertex")}.`);
+    if (open) add("bad", `مضلعات مش مقفولة: ${qty(open,"polygon")}.`);
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
@@ -1105,7 +1169,7 @@ const add = (level, text) => issues.push({ level, text });
   const shortWhy = (t) => {
     if (t.includes("برّه مدى النطاق")) return "النطاق في .prj مش مطابق للأرقام";
     if (t.includes("بالدرجات، بس ملف") || t.includes("كبيرة (متر)، بس ملف")) return "الأرقام مش مطابقة للإسقاط في \u2066.prj\u2069";
-    if (t.includes("بيتراكب")) return "مضلعان فوق بعض";
+    if ((t.includes("بيتراكب") || t.includes("بتتراكب"))) return "مضلعان فوق بعض";
     if (t.includes("بيتقاطع مع نفسه")) return "مضلع بيتقاطع مع نفسه";
     if (t.includes("فاضية") || t.includes("0 شكل") || t.includes("من غير هندسة")) return "الطبقة مفيهاش أشكال";
     if (t.includes("مقصوص")) return "الملف ناقص بايتات";
@@ -1131,7 +1195,7 @@ const add = (level, text) => issues.push({ level, text });
   };
   const sameLevel = issues.filter(i => i.level === worst);
   const whyLine = (worst === "ok" || !sameLevel.length) ? ""
-    : `<span class="v-why">${esc(shortWhy(sameLevel[0].text))}${sameLevel.length > 1 ? ` و${String(sameLevel.length - 1).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[d])} غيرها` : ""}</span>`;
+    : `<span class="v-why">${reportText(shortWhy(sameLevel[0].text)||sameLevel[0].text)}${sameLevel.length > 1 ? ` و${fmt(sameLevel.length - 1)} غيرها` : ""}</span>`;
 
   const empty = dbf ? emptyCounts(dbf.rows, dbf.fields) : {};
   const show = (f, v, row) => {
@@ -1193,13 +1257,13 @@ const add = (level, text) => issues.push({ level, text });
     </table>` : ""}
   </section>
 
-  <section class="card" id="cardDraw">
+  <section class="card cardDraw">
     <h2>رسم الأشكال</h2>
-    <div id="previewWrap">
-      <canvas id="preview" width="620" height="420"></canvas>
+    <div class="previewWrap">
+      <canvas class="preview" width="620" height="420"></canvas>
       <div class="legend">
-        <div>رسم الأشكال من إحداثيات الملف نفسها، مع تكبير تلقائي إلى النطاق.</div>
-        <div>عدد الأشكال المرسومة: <span id="drawnCount">0</span></div>
+        <div>رسم من إحداثيات الملف، بتكبير تلقائي حسب مدى الطبقة. ${prj?.valid && prj.isProjected ? "السهم بيوضح شمال الشبكة." : "مقياس المسافة تقريبي."}</div>
+        <div>عدد الأشكال المرسومة: <span class="drawnCount">0</span></div>
       </div>
     </div>
   </section>
@@ -1207,29 +1271,27 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>أول السجلات</h2>
     ${dbf ? `<table><thead><tr>${recFields.map(f => `<th>${esc(f.name)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table>${hexLine}${recMore}
-      <p class="hint">أول ${Math.min(12, dbf.rows.length)} سجل من ${fmt(dbf.numRecords)}.</p>` : ""}
+      <p class="hint">أول ${qty(Math.min(12, dbf.rows.length),"record")} من ${fmt(dbf.numRecords)}.</p>` : ""}
   </section>
 
   <section class="card">
     <h2>النتائج</h2>
     <ul class="issues">
-      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${esc(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${esc(r[0])}</span><span class="skip-n">الحل: ${esc(r[1])}</span>`:""})()}</li>`).join("")}
+      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${reportText(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${reportText(r[0])}</span><span class="skip-n">الحل: ${reportText(r[1])}</span>`:""})()}</li>`).join("")}
     </ul>
   </section>`;
-  { const pb = document.getElementById("printBtn");
-    if (pb){
-      const box = document.createElement("div");
-      box.className = "printbar noprint";
-      box.innerHTML = '<p class="hint">الزر بيفتح نافذة الطباعة في المتصفح؛ من هناك اختار «حفظ كـ PDF». شيل علامة «Headers and footers» علشان المتصفح ميطبعش مسار الملف فوق الورقة.</p>';
-      box.appendChild(pb);
-      rep.prepend(box);
-    }
-  }
-
-
-  const canvas = document.getElementById("preview");
-  const drawn = drawPreview(canvas, state.shpBuffer, shp, "#1d4e63");
-  document.getElementById("drawnCount").textContent = fmt(drawn);
+  const canvas = rep.querySelector(".preview");
+  const drawn = drawPreview(canvas, state.shpBuffer, shp, "#1d4e63", prj && prj.valid && projStateKind === "ok" ? prj : null);
+  rep.querySelector(".drawnCount").textContent = fmt(drawn);
+  return {worst};
+}
+function addPrintBar(rep){
+  const btn = document.getElementById("printBtn");
+  const box = document.createElement("div");
+  box.className = "printbar noprint";
+  const hint = document.createElement("p"); hint.className = "hint";
+  hint.textContent = "من نافذة الطباعة اختار حفظ كـ PDF، وشيل علامة Headers and footers علشان المتصفح ما يطبعش مسار الملف.";
+  box.append(btn,hint); rep.prepend(box);
 }
 
 /* ---------- حالة القراءة ---------- */
@@ -1307,14 +1369,15 @@ function makeZip(entries){
   for (const [name, data] of entries){
     const nb = enc.encode(name);
     const crc = crc32(data);
+    const flags = /[^\x00-\x7F]/.test(name) ? 0x0800 : 0;
     const lh = new Uint8Array(30 + nb.length), dv = new DataView(lh.buffer);
-    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0, true);
+    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, flags, true);
     dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, data.length, true);
     dv.setUint16(26, nb.length, true);
     lh.set(nb, 30);
     parts.push(lh, data);
     const cd = new Uint8Array(46 + nb.length), cv = new DataView(cd.buffer);
-    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, flags, true);
     cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
     cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true);
     cd.set(nb, 46);
@@ -1333,132 +1396,76 @@ function makeZip(entries){
 }
 
 /* بند التصليح: كل تغيير بيتسجل برقم السجل وباللي اتغيّر بالظبط */
+/* Preserve untouched feature records byte for byte. Only patch bodies in the plan and update index offsets. */
 function planFixes(shp){
-  const type = shp.shapeType;
-  const out = [];
-  if (type !== 1 && type !== 3 && type !== 5) return out;
-  shp.features.forEach((f, idx) => {
-    const rec = idx + 1, ch = [];
-    if (type === 5){
-      (f.rings || []).forEach((r, ri) => {
-        if (!r || r.length < 3) return;
-        let dup = 0;
-        for (let k = 1; k < r.length; k++) if (r[k][0] === r[k-1][0] && r[k][1] === r[k-1][1]) dup++;
-        if (dup) ch.push(`شال ${fmt(dup)} نقطة مكرّرة متتالية (مقطع بطول صفر)`);
-        const a = r[0], b = r[r.length-1];
-        if (a[0] !== b[0] || a[1] !== b[1]) ch.push("قفل الحلقة (حط أول نقطة في الآخر)");
-        const role = ringRoles(f.rings)[ri];
-        const ar = ringArea(r);
-        if (role === "outer" && ar > 0) ch.push("عكس اتجاه الحلقة الخارجية لمع عقارب الساعة");
-        if (role === "hole" && ar < 0) ch.push("عكس اتجاه حلقة الفتحة لعكس عقارب الساعة");
-      });
-    }
-    if (type === 3){
-      (f.rings || []).forEach((r) => {
-        if (!r || r.length < 2) return;
-        let dup = 0;
-        for (let k = 1; k < r.length; k++) if (r[k][0] === r[k-1][0] && r[k][1] === r[k-1][1]) dup++;
-        if (dup) ch.push(`شال ${fmt(dup)} نقطة مكرّرة متتالية (مقطع بطول صفر)`);
-      });
-    }
-    if (ch.length) out.push({ rec, changes: ch });
+  const type=shp.shapeType, out=[];
+  if(type!==3 && type!==5) return out;
+  shp.features.forEach((f,idx)=>{
+    if(f.shapeType!==type || !f.rings?.length || f.rings.some(r=>r.some(p=>p.some(v=>!Number.isFinite(v))))) return;
+    const ch=[], poly=type===5, roles=poly?ringRoles(f.rings):[];
+    const rings=f.rings.map((r,ri)=>{
+      if(!r.length) return r;
+      const part=poly?"الحلقة":"الجزء";
+      const note=text=>ch.push(`${part} ${fmt(ri+1)}: ${text}`);
+      const q=r.filter((v,i)=>!i || v[0]!==r[i-1][0] || v[1]!==r[i-1][1]);
+      const distinct = new Set(q.map(p=>`${p[0]},${p[1]}`)).size;
+      if(distinct < (poly?3:2)) return r;
+      if(r.length!==q.length) note(`حذف رؤوس مكررة متتالية (العدد: ${fmt(r.length-q.length)})`);
+      if(poly && (q[0][0]!==q.at(-1)[0] || q[0][1]!==q.at(-1)[1])){q.push(q[0]);note("قفل الحلقة بإضافة أول نقطة في الآخر");}
+      if(poly){
+        const a=ringArea(q);
+        if((roles[ri]==="outer" && a>0) || (roles[ri]==="hole" && a<0)){
+          q.reverse();note(roles[ri]==="outer"?"عكس اتجاه الحلقة الخارجية لمع عقارب الساعة":"عكس اتجاه حلقة الفتحة لعكس عقارب الساعة");
+        }
+      }
+      return q;
+    });
+    if(ch.length) out.push({rec:idx+1,changes:ch,rings});
   });
   return out;
 }
-
-function fixGeometry(shp){
-  const type = shp.shapeType;
-  const feats = shp.features.map((f) => {
-    if (type === 1) return { shapeType: 1, points: f.points.map(p => [p[0], p[1]]) };
-    const rings = (f.rings || []).map(r => {
-      if (!r || !r.length) return [];
-      const out = [[r[0][0], r[0][1]]];
-      for (let k = 1; k < r.length; k++){
-        const q = out[out.length-1];
-        if (r[k][0] === q[0] && r[k][1] === q[1]) continue;
-        out.push([r[k][0], r[k][1]]);
-      }
-      if (type === 5){
-        if (out.length >= 3){
-          const a = out[0], b = out[out.length-1];
-          if (a[0] !== b[0] || a[1] !== b[1]) out.push([a[0], a[1]]);
-        }
-      }
-      return out;
-    }).filter(r => r.length >= (type === 5 ? 4 : 2));
-    if (type === 5){
-      const roles = ringRoles(rings);
-      rings.forEach((r, i) => {
-        if (r.length < 4) return;
-        const a = ringArea(r);
-        if (roles[i] === "outer" && a > 0) rings[i] = r.slice().reverse();
-        if (roles[i] === "hole" && a < 0) rings[i] = r.slice().reverse();
-      });
-    }
-    return { shapeType: type, rings };
-  });
-  return feats;
+function shxFor(st){
+  const base=st.shpKey.toLowerCase().replace(/\.shp$/,"");
+  const key=Object.keys(st.files).find(n=>n.toLowerCase()===base+".shx");
+  return key ? st.files[key] : null;
 }
-
-function writeShpFile(feats, type){
-  const recs = [];
-  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
-  for (const f of feats){
-    let body;
-    if (type === 1){
-      const p = (f.points && f.points[0]) || [0, 0];
-      body = new Uint8Array(20);
-      const bv = new DataView(body.buffer);
-      bv.setInt32(0, 1, true); bv.setFloat64(4, p[0], true); bv.setFloat64(12, p[1], true);
-      xmin = Math.min(xmin, p[0]); xmax = Math.max(xmax, p[0]);
-      ymin = Math.min(ymin, p[1]); ymax = Math.max(ymax, p[1]);
-    } else {
-      const parts = f.rings || [];
-      const all = [];
-      const partIdx = [];
-      for (const r of parts){ partIdx.push(all.length); for (const pt of r) all.push(pt); }
-      for (const pt of all){
-        xmin = Math.min(xmin, pt[0]); xmax = Math.max(xmax, pt[0]);
-        ymin = Math.min(ymin, pt[1]); ymax = Math.max(ymax, pt[1]);
-      }
-      const nP = all.length, nR = parts.length;
-      body = new Uint8Array(44 + 4 * nR + 16 * nP);
-      const bv = new DataView(body.buffer);
-      let o = 0;
-      bv.setInt32(o, type, true); o += 4;
-      const bx = (arr) => { bv.setFloat64(o, arr, true); o += 8; };
-      bx(xmin === Infinity ? 0 : xmin); bx(ymin === Infinity ? 0 : ymin);
-      bx(xmax === -Infinity ? 0 : xmax); bx(ymax === -Infinity ? 0 : ymax);
-      bv.setInt32(o, nR, true); o += 4;
-      bv.setInt32(o, nP, true); o += 4;
-      for (const pi of partIdx){ bv.setInt32(o, pi, true); o += 4; }
-      for (const pt of all){ bv.setFloat64(o, pt[0], true); o += 8; bv.setFloat64(o, pt[1], true); o += 8; }
-    }
-    recs.push(body);
-  }
-  const total = 100 + recs.reduce((s, b) => s + 8 + b.length, 0);
-  const shp = new Uint8Array(total), shx = new Uint8Array(100 + 8 * recs.length);
-  const sv = new DataView(shp.buffer), xv = new DataView(shx.buffer);
-  const head = (dv) => {
-    dv.setInt32(0, 9994, false);
-    for (let i = 1; i <= 5; i++) dv.setInt32(i * 4, 0, false);
-    dv.setInt32(28, 1000, true);
-    dv.setInt32(32, type, true);
-    const f = (v) => (isFinite(v) ? v : 0);
-    dv.setFloat64(36, f(xmin), true); dv.setFloat64(44, f(ymin), true);
-    dv.setFloat64(52, f(xmax), true); dv.setFloat64(60, f(ymax), true);
-  };
-  head(sv); head(xv);
-  sv.setInt32(24, total / 2, false); xv.setInt32(24, shx.length / 2, false);
-  let o = 100;
-  recs.forEach((b, i) => {
-    sv.setInt32(o, i + 1, false); sv.setInt32(o + 4, b.length / 2, false);
-    shp.set(b, o + 8);
-    xv.setInt32(100 + 8 * i, o / 2, false);
-    xv.setInt32(104 + 8 * i, b.length / 2, false);
-    o += 8 + b.length;
+function canFixGeometry(st){
+  const shx=shxFor(st);
+  if(!shx || st.shp.declaredLen!==st.shp.actualLen || st.dbf?.numRecords!==st.shp.features.length || shx.length!==100+st.shp.recOffsets.length*8) return false;
+  if(Object.keys(st.files).some(n=>/\.(?:sbn|sbx|fbn|fbx|qix)$/i.test(n))) return false;
+  const sv=new DataView(st.shpBuffer), xv=new DataView(shx.buffer,shx.byteOffset,shx.byteLength);
+  if(xv.getInt32(0)!==9994 || xv.getInt32(24)*2!==shx.length || xv.getInt32(32,true)!==st.shp.shapeType) return false;
+  return st.shp.recOffsets.every((p,i)=>{
+    const words=sv.getInt32(p+4);
+    return words>=2 && p+8+words*2===(st.shp.recOffsets[i+1]??st.shp.actualLen) && xv.getInt32(100+i*8)*2===p && xv.getInt32(104+i*8)===words;
   });
-  return { shp, shx };
+}
+function patchGeometry(st, plan){
+  const src = new Uint8Array(st.shpBuffer), sv = new DataView(st.shpBuffer);
+  const patch = new Map(plan.map(p=>[p.rec-1,p.rings]));
+  const records=st.shp.recOffsets.map((offset,i)=>{
+    const original=src.subarray(offset,offset+8+sv.getInt32(offset+4)*2);
+    const rings=patch.get(i);
+    if(!rings) return original;
+    const points=rings.reduce((n,r)=>n+r.length,0);
+    const record=new Uint8Array(52+rings.length*4+points*16);
+    record.set(original.subarray(0,44)); // preserve record number, type and XY bounds
+    const v=new DataView(record.buffer);
+    v.setInt32(4,(record.length-8)/2);
+    v.setInt32(44,rings.length,true);v.setInt32(48,points,true);
+    let at=52+rings.length*4, count=0;
+    rings.forEach((r,k)=>{
+      v.setInt32(52+k*4,count,true); count+=r.length;
+      for(const [x,y] of r){v.setFloat64(at,x,true);v.setFloat64(at+8,y,true);at+=16;}
+    });
+    return record;
+  });
+  const shp=new Uint8Array(100+records.reduce((n,r)=>n+r.length,0));shp.set(src.subarray(0,100));
+  const shx=shxFor(st).slice();
+  new DataView(shp.buffer).setInt32(24,shp.length/2);
+  const v=new DataView(shx.buffer); let offset=100;
+  records.forEach((r,i)=>{shp.set(r,offset);v.setInt32(100+i*8,offset/2);v.setInt32(104+i*8,(r.length-8)/2);offset+=r.length;});
+  return {shp,shx};
 }
 
 let lastState = null;
@@ -1466,7 +1473,7 @@ function fixCardHTML(plan){
   const rows = plan.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("");
   return `<section class="card" id="fixCard">
   <h2>تصليح الأخطاء اللي تتصلح</h2>
-  <p class="lead">${fmt(plan.length)} سجل فيهم حاجات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁦.prj⁩ و⁦.cpg⁩ بتفضل زي ما هي بالبايت.</p>
+  <p class="lead">${qty(plan.length,"record")} فيها تغييرات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁦.prj⁩ و⁦.cpg⁩ بتفضل زي ما هي بالبايت.</p>
   <ul class="fixlist">${rows}</ul>
   <div class="row"><button id="fixBtn" class="primary">صلّح ونزّل الحزمة</button></div>
   <p class="prog-step" id="fixMsg"></p>
@@ -1479,9 +1486,9 @@ async function runFix(){
   if (btn){ btn.disabled = true; btn.textContent = "بيصلّح…"; }
   try {
     const plan = planFixes(st.shp);
-    const feats = fixGeometry(st.shp);
-    const { shp, shx } = writeShpFile(feats, st.shp.shapeType);
-    const shpKey = Object.keys(st.files).find(n => n.toLowerCase().endsWith(".shp"));
+    if (!plan.length || !canFixGeometry(st)) throw new Error("مفيش تصليح آمن للحزمة دي.");
+    const { shp, shx } = patchGeometry(st,plan);
+    const shpKey = st.shpKey;
     const base = shpKey.replace(/\.shp$/i, "");
     const entries = [];
     for (const [name, data] of Object.entries(st.files)){
@@ -1506,14 +1513,7 @@ async function runFix(){
 }
 
 /* ---------- التشغيل ---------- */
-async function handleZip(buffer, name){
-  const err = document.getElementById("err");
-  err.textContent = "";
-  cancelFlag = false;
-  progStep("فك ضغط الحزمة"); await tick();
-  const files = await unzip(buffer);
-  const shpKey = Object.keys(files).find(n => n.toLowerCase().endsWith(".shp"));
-  if (!shpKey) throw new Error("لا يوجد ملف ⁦.shp⁩ داخل الحزمة.");
+async function readLayer(files, shpKey){
   const base = shpKey.replace(/\.shp$/i, "");
   const shpName = shpKey.split("/").pop().replace(/\.shp$/i, "");
   const find = (ext) => {
@@ -1527,7 +1527,7 @@ async function handleZip(buffer, name){
   let shp;
   try { shp = parseShp(shpBuffer); }
   catch (e){ throw new Error("ملف ⁦.shp⁩ مقصوص أو تالف: مقدرتش أقرأ السجلات كاملة. أعد تصدير الملف من ArcGIS أو من هنا."); }
-  progCount(fmt(shp.features.length) + " شكل");
+  progCount(qty(shp.features.length,"shape"));
   if (shp.features.length > 20000) progWarn(`الحزمة فيها ${fmt(shp.features.length)} شكل، والفحص ممكن ياخد وقت. سيب الصفحة مفتوحة.`);
   checkCancel();
   progStep("قراءة جدول الصفات"); await tick();
@@ -1536,11 +1536,51 @@ async function handleZip(buffer, name){
     try { dbf = parseDbf(dbfBuf.buffer); }
     catch (e){ throw new Error("ملف ⁦.dbf⁩ مقصوص أو تالف: مقدرتش أقرأ الجدول. أعد تصدير الملف من ArcGIS أو من هنا."); }
   }
-  if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
+  if (dbf) progCount(qty(dbf.numRecords,"record"));
   progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
-  lastState = { zipName: name, files, shp, dbf, prj, shpName };
-  await renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
+  return {shpKey, shp, dbf, prj, shpName, shpBuffer};
+}
+
+async function handleZip(buffer, name){
+  document.getElementById("err").textContent = "";
+  cancelFlag = false;
+  progStep("فك ضغط الحزمة"); await tick();
+  const files = await unzip(buffer);
+  const keys = Object.keys(files).filter(n => n.toLowerCase().endsWith(".shp") && !/^__MACOSX\//.test(n));
+  if (!keys.length) throw new Error("لا يوجد ملف ⁦.shp⁩ داخل الحزمة.");
+  const rep = document.getElementById("report");
+  lastState = null;
+  if (keys.length > 1){
+    const wrap = document.createElement("div"); let errors=0, warnings=0;
+    for (let i=0;i<keys.length;i++){
+      checkCancel();
+      const heading = document.createElement("h2"); heading.textContent = `الطبقة ${fmt(i+1)}: ${keys[i]}`;
+      const block = document.createElement("article"); block.className = "layer-result";
+      wrap.append(heading,block);
+      try {
+        const layer = await readLayer(files, keys[i]);
+        const status = await renderReport({...layer, zipName:name, files, target:block});
+        if(status.worst === "bad") errors++; else if(status.worst === "warn") warnings++;
+      } catch(e){
+        if(e.message === "CANCELLED") throw e;
+        errors++; const msg=document.createElement("p"); msg.className="verdict bad"; msg.textContent=e.message; block.append(msg);
+      }
+    }
+    const summary = document.createElement("p"); summary.className = "verdict " + (errors ? "bad" : warnings ? "warn" : "ok");
+    summary.textContent = `عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.`;
+    const fixNote = document.createElement("p"); fixNote.className="hint noprint"; fixNote.textContent="للتصليح، ارفع الطبقة لوحدها في ZIP مستقل.";
+    rep.replaceChildren(summary,fixNote,wrap);
+    addPrintBar(rep);
+    document.getElementById("printBtn").disabled = false;
+    document.getElementById("resetBtn").disabled = false;
+    return;
+  }
+  const layer = await readLayer(files,keys[0]);
+  const {shp} = layer;
+  lastState = {zipName:name, files, ...layer};
+  await renderReport({...lastState});
+  addPrintBar(rep);
   if (window.__fixLog){
     const log = window.__fixLog, fname = window.__fixName;
     window.__fixLog = null;
@@ -1550,7 +1590,10 @@ async function handleZip(buffer, name){
   } else {
     const plan = planFixes(shp);
     const rep = document.getElementById("report");
-    if (plan.length && rep){
+    if (plan.length && !canFixGeometry(lastState)){
+      const msg=document.createElement("p"); msg.className="hint"; msg.textContent="التصليح التلقائي مش متاح للحزمة دي: راجع ملفات الفهرس وتطابق السجلات الأول."; rep.append(msg);
+    }
+    if (plan.length && canFixGeometry(lastState)){
       rep.insertAdjacentHTML("beforeend", fixCardHTML(plan));
       const fb = document.getElementById("fixBtn");
       if (fb) fb.addEventListener("click", runFix);
@@ -1586,7 +1629,7 @@ function wire(){
   });
   drop.addEventListener("click", () => input.click());
   drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") input.click(); });
-  input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
+  input.addEventListener("change", () => { if (input.files[0]){const f=input.files[0]; input.value=""; load(f);} });
   ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) load(f); });
@@ -1602,4 +1645,4 @@ function wire(){
 wire();
 </script>
 </body>
-    </html>
+  </html>

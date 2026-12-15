@@ -287,6 +287,8 @@
   .ask figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff}
   .ask figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:6px}
   #result .swap button.zoneBtn{margin-inline-start:8px}
+  button.zoneSwap{font-size:12.5px;padding:2px 9px;margin-inline-start:6px;border-radius:999px;
+    border:1px solid #cfdde5;background:#eef5f8;color:var(--accent);cursor:pointer}
   .askCell{display:flex;flex-direction:column;align-items:center;gap:6px}
   .cancelBtn{background:#fff;border:1px solid var(--line);color:var(--muted);border-radius:2px;
     padding:6px 14px;font:inherit;font-size:12.5px;cursor:pointer}
@@ -889,8 +891,15 @@ function pickZone(rows, eCol, nCol){
     qual = ZONES.filter(z => share(z, inArab) >= 0.8);
     outsideEgypt = true;
   }
-  if (!qual.length) return { zone: 36, outside: true, ask: [36, 35] };
-  if (qual.length === 1) return { zone: qual[0], outside: outsideEgypt, ask: null };
+  if (!qual.length) return { zone: 36, alt: 35, outside: true, ask: [36, 35] };
+  /* اختيار المستخدم الصريح (زرار غيّر النطاق) بيمشي قبل أي ترجيح تاني */
+  if (zonePicked !== null && qual.indexOf(zonePicked) >= 0)
+    return { zone: zonePicked, alt: qual.filter(z => z !== zonePicked)[0] || (zonePicked === 36 ? 35 : 36),
+             outside: outsideEgypt, ask: null };
+  /* ولو اختار نطاق مش على أرض مصر، بنمشي عليه ونحذّر */
+  if (zonePicked !== null && qual.indexOf(zonePicked) < 0)
+    return { zone: zonePicked, alt: qual[0] || (zonePicked === 36 ? 35 : 36), outside: true, ask: null };
+  if (qual.length === 1) return { zone: qual[0], alt: (qual[0] === 36 ? 35 : 36), outside: outsideEgypt, ask: null };
   /* أكتر من نطاق على أرض مصر: نميّز بكثافة العمران حوالين النقاط */
   const score = z => v.reduce((sum, [e,n]) => {
     const ll = utmToLatLon(e, n, z, false);
@@ -903,9 +912,10 @@ function pickZone(rows, eCol, nCol){
   /* أكتر من نطاق محتمل: لو واحد منهم واضح إنه الأرجح (كثافة عمران أعلى بفرق)،
      بنختاره ونكتبه على الكارت. بنسأل بس لما الاتنين متقاربين فعلًا. */
   const s0 = ranked[0].s, s1 = ranked[1].s;
+  const alt = ranked.length > 1 ? ranked[1].z : (ranked[0].z === 36 ? 35 : 36);
   if (s0 > 0 && (s1 <= 0 || s0 >= s1 * 1.5))
-    return { zone: ranked[0].z, outside: outsideEgypt, ask: null };
-  return { zone: ranked[0].z, outside: outsideEgypt, ask: ranked.slice(0, 2).map(r => r.z) };
+    return { zone: ranked[0].z, alt, outside: outsideEgypt, ask: null };
+  return { zone: ranked[0].z, alt, outside: outsideEgypt, ask: ranked.slice(0, 2).map(r => r.z) };
 }
 
 /* ============ كتابة Shapefile ============ */
@@ -1380,6 +1390,20 @@ function pointsForZone(z){
   return out;
 }
 
+function wireZoneSwap(){
+  const zb = document.getElementById("zoneSwap");
+  if (!zb) return;
+  zb.onclick = async (e) => {
+    e.preventDefault();
+    const f = state.file;
+    if (!f) return;
+    zonePicked = state.zoneAlt;
+    state.zone = zonePicked;
+    state.ask = null; state.zoneAsk = null; state.zoneOutside = false;
+    await handleFile(f);
+  };
+}
+
 function renderZoneAsk(){
   const rep = document.getElementById("result");
   const zs = state.zoneAsk || [];
@@ -1585,7 +1609,7 @@ function render(){
   const src = asking
     ? "النطاق لسه مش متحدد"
     : (mode === "utm"
-        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات`
+        ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>`
         : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`);
   rep.innerHTML = `
   <section class="card">
@@ -1629,6 +1653,7 @@ function render(){
   };
   const sBtn = document.getElementById("shpBtn");
   if (sBtn) sBtn.onclick = exportShp;
+  wireZoneSwap();
   setStatus(state.fileName || "—", state.points.length, asking ? "اختار النطاق" : (points.length ? "جاهز" : "—"));
 }
 
@@ -1805,7 +1830,7 @@ function renderFeatures(){
     <div class="srs">
       <span class="srs-k">الإسقاط</span>
       <span class="srs-v">WGS 1984 · EPSG:4326</span>
-      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
+      <span class="srs-n">${(state.srcMode || state.mode) === "utm" ? `المصدر <span class="lat">UTM ${state.zone}${state.south ? "S" : "N"}</span>، خط الطول المركزي <span class="lat">${centralMeridian(state.zone)}°</span>، اتحوّل لدرجات <button id="zoneSwap" class="zoneSwap" title="جرّب النطاق التاني على نفس الملف">غيّر النطاق</button>` : `المصدر <span class="lat">خط طول وخط عرض</span> بالدرجات`}</span>
     </div>
     ${badRows ? `<div class="skips"><p class="skips-line">مجموعات اتجاهلت:</p>${badRows}</div>` : ""}
     ${records.length ? `<div class="row"><button id="geomBtn" class="primary big">حمّل Shapefile (${kinds})</button></div>` : ""}
@@ -1814,6 +1839,7 @@ function renderFeatures(){
 `;
   const b = document.getElementById("geomBtn");
   if (b) b.onclick = exportGeom;
+  wireZoneSwap();
   setStatus(state.fileName || "—", records.length, kind);
 }
 
@@ -1975,11 +2001,12 @@ async function useSheets(meta){
     state.srcMode = det.mode;
     state.lon = det.lon; state.lat = det.lat; state.east = det.east; state.north = det.north;
     state.axis = det.axis || "ok";
-    state.zone = det.zone || 36; state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
+    state.zone = det.zone || 36; state.zoneAlt = det.alt || (state.zone === 36 ? 35 : 36);
+    state.south = !!det.south; state.zoneOutside = !!det.zoneOutside;
     state.ask = det.ask || null;
     /* لو اسم الملف أو عنوان عمود بيقول النطاق صراحة، نمشي عليه */
     const zHint = (String(state.fileName) + " " + headers.join(" ")).match(/(?:utm|zone|نطاق)[\s_-]{0,2}([1-9]?[0-9])(?![0-9])/i);
-    if (det.mode === "utm" && zHint){
+    if (det.mode === "utm" && zHint && zonePicked === null){
       const z = parseInt(zHint[1], 10);
       if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
     }
@@ -2106,4 +2133,4 @@ function wire(){
 wire();
 </script>
 </body>
-                   </html>
+  </html>

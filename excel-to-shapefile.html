@@ -944,7 +944,7 @@ function assessCoord(a,b,mode,zone){
   if(mode==="utm"){
     if(geoPair(a,b)) return {reason:"الصف مكتوب بالدرجات، وباقي الإحداثيات المختارة بالمتر. افصله في ملف تاني."};
     if(a>=100000&&a<1000000&&Math.abs(b)<=90) return {reason:"رقم الشمال شكله درجات، لكن رقم الشرق بالمتر. الاتنين لازم يبقوا بنفس النظام."};
-    if(!utmPair(a,b)) return {reason:"قيم UTM خارج المدى المتوقع"};
+    if(!utmPair(a,b)) return {reason:"قيم خارج مدى أي نطاق مدعوم",title:"قيم خارج مدى أي نطاق مدعوم",why:"الرقم مش واقع في مدى أي نطاق UTM مدعوم للمنطقة، والملف مش بيعلن نطاق.",how:"صحح الرقم في الإكسل، أو تأكد إن العمودين شرق وشمال مش متبدلين."};
     if(!zone) return {reason:"الأرقام شكلها UTM بالمتر، لكن مفيش نطاق شمالي مدعوم بيحطها جوه المنطقة."};
     const p=placement(a,b,zone,true);
     return p.country ? p : {reason:"الموقع خارج المنطقة المدعومة على النطاق ده."};
@@ -1519,12 +1519,24 @@ function wireZoneSwap(){
   const b=document.getElementById("zoneSwap");
   if(b) b.onclick=()=>{state.previousZone=state.zone;state.ask=state.candidates;renderZoneAsk();};
 }
+const zoneRow=d=>`<li><button class="zoneBtn" data-z="${d.z}"><bdi dir="ltr">UTM ${d.z}N</bdi></button> <span>${esc(d.country)} تقريبًا. على اليابسة: ${ar(d.land)}. خارج اليابسة قرب الساحل: ${ar(d.hits-d.land)}. المسافة من أقرب ساحل: <bdi dir="ltr">${Math.round(d.coastMin)}${Math.round(d.coastMin)!==Math.round(d.coastMax)?`–${Math.round(d.coastMax)}`:""} km</bdi>.</span></li>`;
+function zoneConclusion(options){
+  const top=options[0];
+  if(!top) return "مفيش احتمال مدعوم للأرقام دي.";
+  if(top.land===0) return "مفيش نطاق بيحط النقاط على اليابسة. أقرب الاحتمالات لليابسة، مرتّبة بالمسافة:";
+  const all=top.land===top.total;
+  const tied=options.filter(d=>d.land===top.land).length;
+  if(tied>1) return `مفيش نطاق واحد بيتميز: ${ar(tied)} ${tied>10?"نطاق":"نطاقات"} بتحط ${all?"كل النقاط":"أكبر عدد من النقاط"} على اليابسة، والأرقام لوحدها مش بتحدد واحد منهم. اختار من تعريف مصدر البيانات. الأقرب في القائمة:`;
+  return `أقرب احتمال لليابسة هو UTM ${top.z}N في ${top.country} تقريبًا، ${all?"وكل النقاط فيه على اليابسة":`و${ar(top.land)} من أصل ${ar(top.total)} ${top.total>2?"نقاط":"نقطة"} على اليابسة`}. راجع النطاقات التانية قبل الاختيار.`;
+}
 function renderZoneAsk(){
   const rep=document.getElementById("result"), options=state.ask||[];
   rep.innerHTML=`<section class="card"><h2>النطاق محتاج تأكيد</h2><p class="hint">الملف: <bdi>${esc(state.fileName)}</bdi></p>
     <p class="lead">شرق وشمال بالمتر، لكن الأرقام لوحدها مش بتحدد نطاق UTM. اختار النطاق من مصدر البيانات، مش من اسم البلد لوحده. موقع النقاط والمسافات تقديرية من عيّنة، مش حدود رسمية.</p>
     ${sourceNotes()}${state.zoneHintConflict?'<p class="hint">النطاق في اسم الملف مش مطابق للمواقع المحتملة. راجع تعريف المصدر قبل التنزيل.</p>':""}
-    <ul class="zone-options">${options.map(d=>`<li><button class="zoneBtn" data-z="${d.z}"><bdi dir="ltr">UTM ${d.z}N</bdi></button> <span>${esc(d.country)} تقريبًا. على اليابسة: ${ar(d.land)}. خارج اليابسة قرب الساحل: ${ar(d.hits-d.land)}. المسافة من أقرب ساحل: <bdi dir="ltr">${Math.round(d.coastMin)}${Math.round(d.coastMin)!==Math.round(d.coastMax)?`–${Math.round(d.coastMax)}`:""} km</bdi>.</span></li>`).join("")}</ul></section>`;
+    <p class="lead">${zoneConclusion(options)}</p>
+    <ul class="zone-options">${options.slice(0,3).map(zoneRow).join("")}</ul>
+    ${options.length>3?`<details><summary>كل الاحتمالات: ${ar(options.length)}</summary><ul class="zone-options">${options.slice(3).map(zoneRow).join("")}</ul></details>`:""}</section>`;
   rep.querySelectorAll("[data-z]").forEach(b=>b.onclick=async()=>{
     const z=Number(b.dataset.z);if(!state.candidates.some(p=>p.z===z))return;
     zonePicked=z;if(state.previousZone===z)state.previousZone=null;
@@ -2209,4 +2221,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+    </html>

@@ -100,6 +100,9 @@
   }
   .lat{direction:ltr;unicode-bidi:isolate}
 
+  .cancelBtn{background:#fff;border:1px solid var(--line);color:var(--muted);border-radius:2px;
+    padding:6px 14px;font:inherit;font-size:12.5px;cursor:pointer}
+  .cancelBtn:hover{color:var(--ink)}
   .card{overflow-x:auto}
   .tbl-scroll{overflow-x:auto;max-width:100%}
   .spec-table td{white-space:normal;overflow-wrap:anywhere}
@@ -409,7 +412,9 @@ function parseShp(buffer){
         const b = (i + 1 < numParts) ? partsIdx[i + 1] : numPoints;
         ringRanges.push([a, b]);
       }
+      f.rings = [];
       for (const [a, b] of ringRanges){
+        const ring = [];
         let prevX = null, prevY = null, firstX = null, firstY = null, lastX = null, lastY = null;
         for (let i = a; i < b; i++){
           const x = dv.getFloat64(ptsStart + i * 16, true);
@@ -419,8 +424,10 @@ function parseShp(buffer){
             if (x === prevX && y === prevY) f.dupVertices++;
             if (st === 3 && Math.hypot(x - prevX, y - prevY) < 1e-12) f.zeroSegments++;
           }
+          ring.push([x, y]);
           prevX = x; prevY = y; lastX = x; lastY = y;
         }
+        f.rings.push(ring);
         if (st === 5){
           const isClosed = (firstX === lastX && firstY === lastY);
           if (f.closed === null) f.closed = true;
@@ -643,7 +650,205 @@ function drawPreview(canvas, shpBuffer, shp, color){
 }
 
 /* ---------- التقرير ---------- */
-function renderReport(state){
+/* ---------- فحص الهندسة: تقاطع ذاتي، تراكب، تكرار، اتجاه الحلقات ---------- */
+function ringArea(ring){
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  return a / 2;
+}
+function ringPerimeter(ring){
+  let p = 0;
+  for (let i = 1; i < ring.length; i++) p += Math.hypot(ring[i][0]-ring[i-1][0], ring[i][1]-ring[i-1][1]);
+  return p;
+}
+function properCross(a, b, c, d){
+  const o = (p, q, r) => {
+    const v = (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0]);
+    return Math.abs(v) < 1e-14 ? 0 : (v > 0 ? 1 : -1);
+  };
+  const o1 = o(a,b,c), o2 = o(a,b,d), o3 = o(c,d,a), o4 = o(c,d,b);
+  return o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0 && o1 !== o2 && o3 !== o4;
+}
+function onSegment(pt, a, b){
+  const cross = (b[0]-a[0])*(pt[1]-a[1]) - (b[1]-a[1])*(pt[0]-a[0]);
+  if (Math.abs(cross) > 1e-13) return false;
+  return pt[0] >= Math.min(a[0],b[0]) - 1e-12 && pt[0] <= Math.max(a[0],b[0]) + 1e-12 &&
+         pt[1] >= Math.min(a[1],b[1]) - 1e-12 && pt[1] <= Math.max(a[1],b[1]) + 1e-12;
+}
+/* نقطة جوه الحلقة؟ النقط اللي على الحد نفسه بتتحسب "على الحد" مش جوه */
+function pointInRing(pt, ring){
+  for (let i = 1; i < ring.length; i++) if (onSegment(pt, ring[i-1], ring[i])) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if (((yi > pt[1]) !== (yj > pt[1])) && (pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+/* شبكة مكانية: بندخل كل قطعة في الخلايا اللي بتعدي عليها، فالمقارنات تبقى محلية */
+function gridIndex(segs){
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of segs) for (const p of [s.a, s.b]){
+    if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+  }
+  const n = Math.max(1, Math.min(256, Math.round(Math.sqrt(segs.length))));
+  const cw = Math.max(1e-12, (maxX - minX) / n) || 1e-12;
+  const ch = Math.max(1e-12, (maxY - minY) / n) || 1e-12;
+  const grid = new Map();
+  segs.forEach((s, idx) => {
+    const x0 = Math.floor((Math.min(s.a[0], s.b[0]) - minX) / cw), x1 = Math.floor((Math.max(s.a[0], s.b[0]) - minX) / cw);
+    const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - minY) / ch), y1 = Math.floor((Math.max(s.a[1], s.b[1]) - minY) / ch);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++){
+      const k = y * (n+1) + x;
+      let arr = grid.get(k);
+      if (!arr) grid.set(k, arr = []);
+      arr.push(idx);
+    }
+  });
+  return grid;
+}
+function selfCrossings(rings){
+  const segs = [];
+  for (let ri = 0; ri < rings.length; ri++){
+    const r = rings[ri];
+    for (let i = 0; i < r.length - 1; i++) segs.push({ ri, i, a: r[i], b: r[i+1] });
+  }
+  if (segs.length < 3) return 0;
+  const grid = gridIndex(segs);
+  const seen = new Set();
+  let hits = 0;
+  for (const arr of grid.values()){
+    for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++){
+      const x = arr[i], y = arr[j];
+      const key = x < y ? x + ":" + y : y + ":" + x;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const s1 = segs[x], s2 = segs[y];
+      if (s1.ri === s2.ri && Math.abs(s1.i - s2.i) <= 1) continue;
+      if (properCross(s1.a, s1.b, s2.a, s2.b)) hits++;
+    }
+  }
+  return hits;
+}
+async function analyzeGeometry(shp, onProgress){
+  const out = [];
+  const feats = shp.features || [];
+  if (!feats.length) return out;
+  const poly = shp.shapeType === 5, line = shp.shapeType === 3;
+  if (!poly && !line) return out;
+  const pause = async (i) => {
+    if (i % 200) return;
+    if (onProgress) onProgress(i, feats.length);
+    checkCancel();
+    await tick();
+  };
+
+  /* النوع المعلن في الرأس مقابل نوع كل شكل */
+  const wrongType = feats.filter(f => f.shapeType !== shp.shapeType).length;
+  if (wrongType)
+    out.push({ level: "bad", text: `${fmt(wrongType)} شكل نوعه مختلف عن نوع الملف المعلن في الرأس (${shp.shapeTypeName}).` });
+
+  /* أشكال فاضية */
+  const empty = feats.filter(f => !f.points).length;
+  if (empty) out.push({ level: "bad", text: `${fmt(empty)} شكل من غير أي نقطة (هندسة فاضية).` });
+
+  /* حلقات مش مقفولة واتجاهها */
+  if (poly){
+    let open = 0, reversed = 0;
+    for (const f of feats){
+      for (const r of (f.rings || [])){
+        if (r.length < 4) continue;
+        const first = r[0], last = r[r.length-1];
+        if (first[0] !== last[0] || first[1] !== last[1]) open++;
+        if (ringArea(r) > 0) reversed++;
+      }
+    }
+    if (open) out.push({ level: "bad", text: `${fmt(open)} حلقة مش مقفولة (أول نقطة مش زي آخر نقطة).` });
+    if (reversed) out.push({ level: "warn", text: `${fmt(reversed)} حلقة اتجاهها عكس عقارب الساعة، والمضلع الخارجي المفروض مع عقارب الساعة.` });
+  }
+
+  /* تقاطع ذاتي داخل الشكل الواحد */
+  let selfHit = 0, selfFirst = -1;
+  for (let i = 0; i < feats.length; i++){
+    await pause(i);
+    const rings = feats[i].rings || [];
+    if (!rings.length) continue;
+    const c = selfCrossings(rings);
+    if (c){ selfHit++; if (selfFirst < 0) selfFirst = i + 1; }
+  }
+  if (selfHit) out.push({ level: "bad", text: `${fmt(selfHit)} شكل بيتقاطع مع نفسه (أولهم الشكل ${fmt(selfFirst)}).` });
+
+  /* تكرار: نفس الهندسة بالظبط */
+  const seen = new Map();
+  let dup = 0;
+  for (let i = 0; i < feats.length; i++){
+    await pause(i);
+    const rings = feats[i].rings || [];
+    if (!rings.length) continue;
+    let sig = feats[i].shapeType + "|" + rings.length;
+    for (const r of rings){ sig += "|" + r.length + ":" + r[0][0].toFixed(6) + "," + r[0][1].toFixed(6); }
+    if (seen.has(sig)) dup++; else seen.set(sig, i);
+  }
+  if (dup) out.push({ level: "warn", text: `${fmt(dup)} شكل مكرر بنفس الإحداثيات بالظبط.` });
+
+  /* تراكب بين المضلعات + أشكال رفيعة */
+  if (poly){
+    const items = feats.map((f, i) => ({ i, rings: f.rings || [] })).filter(o => o.rings.length && o.rings[0].length >= 3);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const o of items) for (const p of o.rings[0]){
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    const n = Math.max(1, Math.min(200, Math.round(Math.sqrt(items.length))));
+    const cw = Math.max(1e-12, (maxX - minX) / n) || 1e-12;
+    const ch = Math.max(1e-12, (maxY - minY) / n) || 1e-12;
+    const cells = new Map();
+    const addCell = (k, idx) => { let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(idx); };
+    items.forEach((o, oi) => {
+      const r = o.rings[0];
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (const p of r){
+        if (p[0] < bx0) bx0 = p[0]; if (p[0] > bx1) bx1 = p[0];
+        if (p[1] < by0) by0 = p[1]; if (p[1] > by1) by1 = p[1];
+      }
+      const x0 = Math.floor((bx0 - minX) / cw), x1 = Math.floor((bx1 - minX) / cw);
+      const y0 = Math.floor((by0 - minY) / ch), y1 = Math.floor((by1 - minY) / ch);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) addCell(y * (n+1) + x, oi);
+    });
+    const checked = new Set();
+    let overlap = 0, firstPair = "";
+    for (const arr of cells.values()){
+      for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++){
+        const a = arr[i], b = arr[j];
+        const key = a < b ? a + ":" + b : b + ":" + a;
+        if (checked.has(key)) continue;
+        checked.add(key);
+        const A = items[a].rings[0], B = items[b].rings[0];
+        let hit = false;
+        for (let k = 0; k < A.length - 1 && !hit; k += Math.max(1, Math.floor(A.length / 40)))
+          if (pointInRing(A[k], B)) hit = true;
+        for (let k = 0; k < B.length - 1 && !hit; k += Math.max(1, Math.floor(B.length / 40)))
+          if (pointInRing(B[k], A)) hit = true;
+        if (hit){ overlap++; if (!firstPair) firstPair = `${fmt(items[a].i+1)} و${fmt(items[b].i+1)}`; }
+      }
+    }
+    if (overlap) out.push({ level: "bad", text: `${fmt(overlap)} زوج من المضلعات بيتراكب (أولهم الشكل ${firstPair}).` });
+
+    /* أشكال رفيعة: مساحة صغيرة بالنسبة للمحيط */
+    let slivers = 0;
+    for (const o of items){
+      const r = o.rings[0];
+      const a = Math.abs(ringArea(r)), per = ringPerimeter(r);
+      if (a > 0 && per > 0 && a / (per * per) < 0.002) slivers++;
+    }
+    if (slivers) out.push({ level: "warn", text: `${fmt(slivers)} شكل رفيع جدًا (سلافر): مساحته صغيرة جدًا بالنسبة لمحيطه.` });
+  }
+  return out;
+}
+
+async function renderReport(state){
   const { zipName, files, shp, dbf, prj, shpName, counts } = state;
   const rep = document.getElementById("report");
   const issues = [];
@@ -792,6 +997,9 @@ const add = (level, text) => issues.push({ level, text });
     if (dup)  add("warn", `${fmt(dup)} رأسًا مكررًا متتاليًا.`);
     if (open) add("bad", `${fmt(open)} مضلعًا غير مغلق.`);
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
+    progStep("فحص الأشكال");
+    for (const g of await analyzeGeometry(shp, (i, n) => progCount(fmt(i) + " من " + fmt(n) + " شكل"))) add(g.level, g.text);
+    add("ok", "فحص الفراغات بين المضلعات المتجاورة مش متاح في المتصفح؛ الأداة بتقول التراكب والسلافر.");
   }
 
   const counts2 = {};
@@ -937,14 +1145,28 @@ function renderProgress(name, text){
       <div class="prog-txt">
         <p class="prog-count" id="progCount">…</p>
         <p class="prog-step" id="progStep">${text}</p>
+        <p class="prog-step" id="progWarn"></p>
         <div class="pbar"><span></span></div>
       </div>
     </div>
+    <div class="row"><button id="cancelBtn" class="cancelBtn">إلغاء</button></div>
   </section>
 `;
 }
 function progStep(text){ const el = document.getElementById("progStep"); if (el) el.textContent = text; }
 function progCount(text){ const el = document.getElementById("progCount"); if (el) el.textContent = text; }
+function progWarn(text){ const el = document.getElementById("progWarn"); if (el) el.textContent = text; }
+let cancelFlag = false;
+function checkCancel(){ if (cancelFlag) throw new Error("CANCELLED"); }
+function renderCancelled(name){
+  const rep = document.getElementById("report");
+  rep.innerHTML = `
+  <section class="card">
+    <h2>اتلغى الفحص</h2>
+    <p class="lead">مفيش تقرير اتحفظ. تقدر تختار ملف تاني.</p>
+  </section>
+`;
+}
 function renderError(name, msg){
   const rep = document.getElementById("report");
   rep.innerHTML = `
@@ -959,6 +1181,7 @@ function renderError(name, msg){
 async function handleZip(buffer, name){
   const err = document.getElementById("err");
   err.textContent = "";
+  cancelFlag = false;
   progStep("فك ضغط الحزمة"); await tick();
   const files = await unzip(buffer);
   const shpKey = Object.keys(files).find(n => n.toLowerCase().endsWith(".shp"));
@@ -975,12 +1198,14 @@ async function handleZip(buffer, name){
   progStep("قراءة الهندسة"); await tick();
   const shp = parseShp(shpBuffer);
   progCount(fmt(shp.features.length) + " شكل");
+  if (shp.features.length > 20000) progWarn(`الحزمة فيها ${fmt(shp.features.length)} شكل، والفحص ممكن ياخد وقت. سيب الصفحة مفتوحة.`);
+  checkCancel();
   progStep("قراءة جدول الصفات"); await tick();
   const dbf = dbfBuf ? parseDbf(dbfBuf.buffer) : null;
   if (dbf) progCount(fmt(dbf.numRecords) + " سجل");
   progStep("فحص الإسقاط والحقول"); await tick();
   const prj = prjBuf ? parsePrj(new TextDecoder("utf-8").decode(prjBuf)) : null;
-  renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
+  await renderReport({ zipName: name, files, shp, dbf, prj, shpName, shpBuffer });
   const pb = document.getElementById("printBtn"), rb = document.getElementById("resetBtn");
   if (pb) pb.disabled = false;
   if (rb) rb.disabled = false;
@@ -998,10 +1223,17 @@ function wire(){
       await handleZip(buf, file.name);
     } catch (e){
       const msg = (e && e.message) ? e.message : String(e);
+      if (msg === "CANCELLED"){ renderCancelled(file.name); return; }
       err.textContent = "";
       renderError(file.name, msg);
     }
   };
+  const repEl = document.getElementById("report");
+  if (repEl) repEl.addEventListener("click", e => {
+    const b = e.target && e.target.closest ? e.target.closest("#cancelBtn") : null;
+    if (!b) return;
+    cancelFlag = true; b.disabled = true; b.textContent = "بيتوقف…";
+  });
   drop.addEventListener("click", () => input.click());
   drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") input.click(); });
   input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
@@ -1020,4 +1252,4 @@ function wire(){
 wire();
 </script>
 </body>
-                 </html>
+  </html>

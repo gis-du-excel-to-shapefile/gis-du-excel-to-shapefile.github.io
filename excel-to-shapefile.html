@@ -288,10 +288,14 @@
   .ask figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:6px}
   #result .swap button.zoneBtn{margin-inline-start:8px}
   .footnote{font-size:12px;color:var(--muted);line-height:1.85;margin:26px 0 0;max-width:78ch}
-  .bar{height:3px;background:#e7ecef;border-radius:2px;overflow:hidden;margin:14px 0 2px;max-width:340px}
-  .bar span{display:block;height:100%;width:34%;background:var(--accent);will-change:transform;
-    animation:barMove 1.1s linear infinite}
-  @keyframes barMove{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
+  .prog{display:flex;gap:16px;align-items:flex-start;margin-top:10px;flex-wrap:wrap}
+  #progMap{display:none;border:1px solid var(--line);border-radius:6px;background:#fff}
+  .prog-txt{flex:1 1 220px;min-width:0}
+  .prog-count{font-size:15px;color:var(--accent);margin:2px 0 4px;font-variant-numeric:tabular-nums}
+  .pbar{height:2px;background:#e7ecef;border-radius:2px;overflow:hidden;margin:10px 0 0;max-width:300px}
+  .pbar span{display:block;height:100%;width:30%;background:var(--accent);will-change:transform;
+    animation:pbarMove 1.2s ease-in-out infinite}
+  @keyframes pbarMove{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317506b'/%3E%3Cpath d='M16 7l7 4v9l-7 4-7-4v-9z' fill='%23ffffff' opacity='.92'/%3E%3C/svg%3E">
 </head>
@@ -1135,10 +1139,92 @@ function renderProgress(name, text){
   <section class="card">
     <h2>تم اختيار الملف</h2>
     <p class="lead"><bdi>${esc(name)}</bdi></p>
-    <p class="hint">${text}</p>
-    <div class="bar"><span></span></div>
+    <div class="prog">
+      <canvas id="progMap" width="230" height="160"></canvas>
+      <div class="prog-txt">
+        <p class="prog-count" id="progCount">…</p>
+        <p class="hint" id="progStep">${text}</p>
+        <div class="pbar"><span></span></div>
+      </div>
+    </div>
   </section>
 `;
+}
+
+const tick = () => new Promise(r => setTimeout(r, 0));
+function progStep(text){ const el = document.getElementById("progStep"); if (el) el.textContent = text; }
+function progCount(text){ const el = document.getElementById("progCount"); if (el) el.textContent = text; }
+
+/* خريطة صغيرة في حالة القراءة: النقاط بتظهر واحدة واحدة وهي بتتحوّل */
+function progMapInit(){
+  const cv = document.getElementById("progMap");
+  if (!cv) return null;
+  cv.style.display = "block";
+  const g = cv.getContext("2d");
+  const W = cv.width, H = cv.height, pad = 10;
+  const LON0 = 24.5, LON1 = 37.5, LAT0 = 21.5, LAT1 = 32.5;
+  const X = lon => pad + (lon - LON0) / (LON1 - LON0) * (W - 2*pad);
+  const Y = lat => H - pad - (lat - LAT0) / (LAT1 - LAT0) * (H - 2*pad);
+  g.clearRect(0, 0, W, H);
+  for (const ring of EGY_POLY){
+    g.beginPath();
+    ring.forEach(([x,y], k) => k ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)));
+    g.closePath();
+    g.fillStyle = "#f4f7f9"; g.fill();
+    g.strokeStyle = "#ccd6dd"; g.lineWidth = 1; g.stroke();
+  }
+  return { g, X, Y, W, H };
+}
+
+async function progReadPoints(){
+  const rows = state.rows || [];
+  const utm = state.mode === "utm";
+  const aCol = utm ? state.east : state.lon;
+  const bCol = utm ? state.north : state.lat;
+  const map = progMapInit();
+  let valid = 0;
+  const CH = Math.max(25, Math.ceil(rows.length / 24));
+  progStep(utm ? "بيحوّل إحداثيات UTM لدرجات" : "بيقرا الإحداثيات");
+  for (let i = 0; i < rows.length; i += CH){
+    const end = Math.min(rows.length, i + CH);
+    for (let k = i; k < end; k++){
+      const r = rows[k] || [];
+      const a = Number(String(r[aCol] ?? "").replace(/,/g,""));
+      const b = Number(String(r[bCol] ?? "").replace(/,/g,""));
+      if (!isFinite(a) || !isFinite(b) || String(r[aCol] ?? "").trim() === "" || String(r[bCol] ?? "").trim() === "") continue;
+      let lon = a, lat = b;
+      if (utm){
+        if (a < 100000 || a > 1000000 || b < 0 || b > 10000000) continue;
+        const ll = utmToLatLon(a, b, state.zone, false);
+        lon = ll.lon; lat = ll.lat;
+      } else if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+      valid++;
+      if (map){
+        const x = map.X(lon), y = map.Y(lat);
+        if (x > 2 && x < map.W - 2 && y > 2 && y < map.H - 2){
+          map.g.beginPath(); map.g.arc(x, y, 1.7, 0, 6.2832);
+          map.g.fillStyle = "#c0392b"; map.g.fill();
+        }
+      }
+    }
+    progCount(ar(valid) + (valid === 1 ? " نقطة" : " نقطة"));
+    await tick();
+  }
+  progStep("بيجهّز الناتج");
+  await tick();
+}
+
+async function progReadSheets(){
+  const sheets = state.sheets || [];
+  let total = 0;
+  for (let i = 0; i < sheets.length; i++){
+    total += sheets[i].rows.length;
+    progStep(sheets.length > 1 ? `بيقرا الورقة ${ar(i+1)} من ${ar(sheets.length)}` : "بيقرا صفوف الجدول");
+    progCount(ar(total) + " صف");
+    await tick();
+  }
+  progStep("بيجهّز الجداول");
+  await tick();
 }
 
 function renderError(name, msg){
@@ -1391,6 +1477,7 @@ async function handleFile(file){
       if (z >= 1 && z <= 60){ state.zone = z; state.zoneOutside = false; state.ask = null; }
     }
     buildFields();
+    await progReadPoints();
     computePoints();
     coords = state.points.length > 0;
     meta.coordPair = state.mode === "utm"
@@ -1400,6 +1487,7 @@ async function handleFile(file){
   }
   if (!coords){
     state.mode = "table";
+    await progReadSheets();
     state.points = []; state.skipped = []; state.ask = null;
     logLine("مفيش إحداثيات: تحويل الجداول");
   }

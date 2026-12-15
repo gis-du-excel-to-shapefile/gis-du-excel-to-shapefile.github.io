@@ -806,7 +806,10 @@ async function analyzeGeometry(shp, onProgress){
       rings.forEach((r, ri) => {
         if (r.length < 4) return;
         const first = r[0], last = r[r.length-1];
-        if (first[0] !== last[0] || first[1] !== last[1]) open++;
+        if (first[0] !== last[0] || first[1] !== last[1]){
+          if (closingCrosses(rings, ri)) out.push({ level: "bad", text: `السجل ${fmt(fi+1)}، الحلقة ${fmt(ri+1)}: مش مقفولة، وقفلها هيعمل تقاطع.` });
+          else open++;
+        }
         const a = ringArea(r);
         if (roles[ri] === "outer" && a > 0){ reversedOuter++; if (!firstRev) firstRev = fi + 1; }
         if (roles[ri] === "hole" && a < 0){ reversedHole++; if (!firstRev) firstRev = fi + 1; }
@@ -913,12 +916,13 @@ async function renderReport(state){
   
 const REM = (t, level) => {
   if (level === "ok") return null;
+  if (typeof t !== "string") return null;
   if (t.includes("حالة الإسقاط") || t.includes("دي قرينة") || t.includes("بس ملف") || t.includes("مش مفهوم")) return null;
   if (t.includes("لا يوجد ملف") && t.includes(".prj")) return null;
   if (t.includes(".shx") && !t.includes("غير موجود")) return ["الفهرس مش مطابق لمواضع السجلات في .shp.","أعد تصدير الحزمة من ArcGIS Pro؛ تغيير الإسقاط مش هيصلّح الفهرس."];
   if (t.includes(".cpg") && (t.includes("لا يوجد ملف") || t.includes("غير موجود"))) return ["مفيش ملف يحدد ترميز الجدول.","حدّد ترميز الجدول الفعلي قبل ما تضيف .cpg."];
   if (t.includes("Bounding Box")) return ["فيه رأس إحداثياته خارج المدى المتسجل للشكل. البرامج ممكن تعتمد على المدى ده وهي بتعرض الطبقة أو بتفهرسها.","راجع هندسة السجل وأعد تصدير الطبقة علشان المدى يتكتب من الرؤوس الفعلية."];
-  if (t.includes("لو اتقفلت")) return ["الضلع اللي هيتضاف بين آخر رأس وأول رأس هيعدّي على ضلع تاني من نفس الحلقة.","راجع ترتيب رؤوس السجل وحدوده قبل ما تقفل الحلقة. الأداة سايبة السجل زي ما هو."];
+  if (t.includes("وقفلها هيعمل تقاطع")) return ["الضلع اللي هيتضاف بين آخر رأس وأول رأس هيمشي على ضلع موجود في نفس الحلقة.","راجع ترتيب رؤوس السجل وحدوده قبل ما تقفل الحلقة."];
   if (t.includes("مش مقفولة")) return ["آخر رأس في الحلقة مختلف عن أول رأس، فالحدود مش بتكوّن حلقة مقفولة.","راجع مسار الحدود. لو الوصلة الأخيرة مش بتتقاطع مع ضلع تاني، اقفل الحلقة بتكرار أول رأس في الآخر."];
   if (t.includes("اتجاهها")) return ["اتجاه لفّ الحلقة مش مناسب لدورها: حد خارجي أو فتحة داخلية.","صحّح اتجاه الحلقة من غير تغيير إحداثيات الرؤوس. الحدود الخارجية مع عقارب الساعة، والفتحات عكسها."];
   if (t.includes("مكررة متتالية")) return ["فيه رأسين ورا بعض بنفس الإحداثيات.","احذف النسخة المكررة وسيب نقطة واحدة في نفس المكان."];
@@ -1164,7 +1168,7 @@ const add = (level, text) => issues.push({ level, text });
   // الهندسة
   if (shp){
     shp.features.forEach((f,i)=>{if(f.bboxOutside){const b=f.bboxOutside;add("bad",`مدى السجل ${fmt(i+1)} (Bounding Box) ما بيحتويش الرأس ${fmt(b.vertex)} عند X=${b.x} وY=${b.y}.`);}});
-    for(const risk of unsafeGeometry(shp)) add("bad",risk.message);
+
     const zero = shp.features.reduce((s, f) => s + f.zeroSegments, 0);
     const dup  = shp.features.reduce((s, f) => s + f.dupVertices, 0);
     const open = shp.features.filter(f => f.closed === false).length;
@@ -1214,7 +1218,7 @@ const add = (level, text) => issues.push({ level, text });
   const whyLine = (worst === "ok" || !sameLevel.length) ? ""
     : `<span class="v-why">${reportText(shortWhy(sameLevel[0].text)||sameLevel[0].text)}${sameLevel.length > 1 ? ". باقي التفاصيل في قسم النتائج." : ""}</span>`;
 
-  const issueRows = list => list.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${reportText(i.text)}${(()=>{const r=REM(i.text,i.level);return r?`<span class="skip-n">ليه: ${reportText(r[0])}</span><span class="skip-n">الحل: ${reportText(r[1])}</span>`:"";})()}</li>`).join("");
+  const issueRows = list => list.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح:" : "سليم"}</span> ${reportText(i.text)}${(()=>{const r=REM(i.text,i.level);return r?`<span class="skip-n">ليه: ${reportText(r[0])}</span><span class="skip-n">الحل: ${reportText(r[1])}</span>`:"";})()}</li>`).join("");
   if(state.compact){
     const findings=issues.filter(i=>i.level==="bad"||i.level==="warn");
     if(findings.length) rep.innerHTML=`<ul class="issues">${issueRows(findings)}</ul>`;
@@ -1425,6 +1429,18 @@ function makeZip(entries){
 
 /* بند التصليح: كل تغيير بيتسجل برقم السجل وباللي اتغيّر بالظبط */
 /* Preserve untouched feature records byte for byte. Only patch bodies in the plan and update index offsets. */
+function closingCrosses(rings,k){
+  const r=rings[k], a=r.at(-1), b=r[0];
+  if(!a||!b||(a[0]===b[0]&&a[1]===b[1])) return false;
+  return rings.some((q,qi)=>{
+    const from=qi===k?1:0,to=qi===k?q.length-2:q.length-1;
+    for(let j=from;j<to;j++){
+      if(properCross(a,b,q[j],q[j+1]))return true;
+      if(onSegment(q[j],a,b)||onSegment(q[j+1],a,b))return true;
+    }
+    return false;
+  });
+}
 function unsafeGeometry(shp){
   if(shp.shapeType!==5) return [];
   const risks=[];
@@ -1441,7 +1457,7 @@ function unsafeGeometry(shp){
           if(onSegment(q[j],a,b) || onSegment(q[j+1],a,b))return true;
         }
         return false;
-      }))risks.push({rec:i+1, message:`الحلقة ${fmt(k+1)} في السجل ${fmt(i+1)} لو اتقفلت تلقائيًا، الضلع الجديد هيتقاطع مع حد موجود. السجل ده محتاج مراجعة قبل التصليح.`});
+      }))risks.push({rec:i+1});
     });
   });
   return risks;
@@ -1520,11 +1536,20 @@ function patchGeometry(st, plan){
 }
 
 let lastState = null;
+function fixSummary(plan){
+  const all=plan.flatMap(p=>p.changes).join(" ");
+  const parts=[];
+  if(/حذف رؤوس مكررة/.test(all)) parts.push("حذف الرؤوس المكررة بيشيل الرؤوس اللي بنفس الإحداثيات بالظبط، وشكل الحدود بيفضل زي ما هو.");
+  if(/قفل الحلقة/.test(all)) parts.push("قفل الحلقة بيضيف ضلع بين آخر رأس وأول رأس، فحدود الشكل ممكن تتغيّر؛ راجع الرسم بعد التصليح.");
+  if(/عكس اتجاه/.test(all)) parts.push("عكس الاتجاه بيغيّر اتجاه لفّ الحلقة بس، من غير ما يحرّك أي رأس.");
+  if(/المقاطع بطول صفر|مقطع بطول صفر/.test(all)) parts.push("حذف المقطع بطول صفر بيشيل رأس مكرر في نفس المكان.");
+  return parts.length?parts.join(" "):"راجع التغييرات قبل التصليح.";
+}
 function fixCardHTML(plan){
   const rows = plan.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("");
   return `<section class="card" id="fixCard">
   <h2>تصليح الأخطاء اللي تتصلح</h2>
-  <p class="lead">راجع التغييرات قبل التصليح. قفل الحلقة بيضيف ضلع جديد وممكن يغيّر حدود الشكل. عدد السجلات وترتيبها وقيم جدول الصفات هتفضل زي ما هي.</p>
+  <p class="lead">${fixSummary(plan)} عدد السجلات وترتيبها وقيم جدول الصفات هتفضل زي ما هي.</p>
   <ul class="fixlist">${rows}</ul>
   <div class="row"><button id="fixBtn" class="primary">صلّح ونزّل الحزمة</button></div>
   <p class="prog-step" id="fixMsg"></p>

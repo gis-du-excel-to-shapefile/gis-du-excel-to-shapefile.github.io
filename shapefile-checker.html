@@ -432,12 +432,15 @@ function parseShp(buffer){
         ringRanges.push([a, b]);
       }
       f.rings = [];
+      const bbox=[0,1,2,3].map(k=>dv.getFloat64(cstart+4+8*k,true));
+      f.bboxOutside=null;
       for (const [a, b] of ringRanges){
         const ring = [];
         let prevX = null, prevY = null, firstX = null, firstY = null, lastX = null, lastY = null;
         for (let i = a; i < b; i++){
           const x = dv.getFloat64(ptsStart + i * 16, true);
           const y = dv.getFloat64(ptsStart + i * 16 + 8, true);
+          if(!f.bboxOutside && (!bbox.every(Number.isFinite)||x<bbox[0]||y<bbox[1]||x>bbox[2]||y>bbox[3])) f.bboxOutside={vertex:i+1,x,y};
           if (i === a){ firstX = x; firstY = y; }
           if (prevX !== null){
             if (x === prevX && y === prevY) f.dupVertices++;
@@ -578,7 +581,7 @@ function qty(n,kind){
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
-const reportText = (s) => esc(s).replace(/(?:\u2066)?(\.(?:prj|dbf|cpg|shp|shx))(?:\u2069)?(?![A-Za-z])/gi,'<bdi dir="ltr">$1</bdi>');
+const reportText = (s) => esc(s).replace(/(?:\u2066)?([A-Za-z0-9_./-]*\.(?:prj|dbf|cpg|shp|shx))(?:\u2069)?(?![A-Za-z])/gi,'<bdi dir="ltr">$1</bdi>');
 
 function fieldNameIssues(fields){
   const out = [];
@@ -913,7 +916,12 @@ const REM = (t, level) => {
   if (t.includes("لا يوجد ملف") && t.includes(".prj")) return null;
   if (t.includes(".shx") && !t.includes("غير موجود")) return ["الفهرس مش مطابق لمواضع السجلات في .shp.","أعد تصدير الحزمة من ArcGIS Pro؛ تغيير الإسقاط مش هيصلّح الفهرس."];
   if (t.includes(".cpg") && (t.includes("لا يوجد ملف") || t.includes("غير موجود"))) return ["مفيش ملف يحدد ترميز الجدول.","حدّد ترميز الجدول الفعلي قبل ما تضيف .cpg."];
-  if (t.includes("مش مقفولة") || t.includes("اتجاهها") || t.includes("مكررة متتالية") || t.includes("بطول صفر")) return ["المشكلة في ترتيب رؤوس الجزء أو في تكرارها.","لو ظهر زر التصليح، الأداة تقدر تعالج السجلات المحددة. لو مش ظاهر، راجع هندسة الجزء يدويًا."];
+  if (t.includes("Bounding Box")) return ["فيه رأس إحداثياته خارج المدى المتسجل للشكل. البرامج ممكن تعتمد على المدى ده وهي بتعرض الطبقة أو بتفهرسها.","راجع هندسة السجل وأعد تصدير الطبقة علشان المدى يتكتب من الرؤوس الفعلية."];
+  if (t.includes("لو اتقفلت")) return ["الضلع اللي هيتضاف بين آخر رأس وأول رأس هيعدّي على ضلع تاني من نفس الحلقة.","راجع ترتيب رؤوس السجل وحدوده قبل ما تقفل الحلقة. الأداة سايبة السجل زي ما هو."];
+  if (t.includes("مش مقفولة")) return ["آخر رأس في الحلقة مختلف عن أول رأس، فالحدود مش بتكوّن حلقة مقفولة.","راجع مسار الحدود. لو الوصلة الأخيرة مش بتتقاطع مع ضلع تاني، اقفل الحلقة بتكرار أول رأس في الآخر."];
+  if (t.includes("اتجاهها")) return ["اتجاه لفّ الحلقة مش مناسب لدورها: حد خارجي أو فتحة داخلية.","صحّح اتجاه الحلقة من غير تغيير إحداثيات الرؤوس. الحدود الخارجية مع عقارب الساعة، والفتحات عكسها."];
+  if (t.includes("مكررة متتالية")) return ["فيه رأسين ورا بعض بنفس الإحداثيات.","احذف النسخة المكررة وسيب نقطة واحدة في نفس المكان."];
+  if (t.includes("بطول صفر")) return ["بداية المقطع ونهايته في نفس المكان.","احذف الرأس المكرر لو ده مش هيخلّي الجزء أقصر من الحد المطلوب."];
   if (t.includes("بتتراكب") || t.includes("بيتقاطع مع نفسه")) return ["حدود الشكل أو أكثر من شكل بتتقاطع.","راجع حدود الأشكال في ArcGIS Pro. الأداة مش بتختار حدود بديلة تلقائيًا."];
   if (t.includes("مش UTF-8")) return ["بايتات النص مش مكتوبة بترميز UTF-8، وArcGIS بيقرا الجدول على إنه صفحة ترميز 1252 فالأسماء العربية بتطلع رموز.","أعد التحويل من هنا، والأداة بتكتب .cpg بترميز UTF-8 مع كل ملف."];
   if (t.includes("غير موجود") && t.includes(".dbf")) return ["ملف .dbf فيه جدول الصفات. من غيره ArcGIS مش هيفتح الطبقة.","أعد تصدير الحزمة كاملة من هنا، أو اضغط الملفات الخمسة مع بعض في ZIP واحد."];
@@ -1015,7 +1023,7 @@ const add = (level, text) => issues.push({ level, text });
   const present = Object.keys(files).map(n => n.toLowerCase());
   const need = [".shp", ".shx", ".dbf", ".prj"];
   for (const ext of need) if (!present.includes(base + ext))
-    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ${shpName}⁦${ext}⁩ غير موجود${ext === ".dbf" ? "، وهو جدول الصفات اللي ArcGIS بيحتاجه علشان يفتح الطبقة" : ""}.`);
+    add((ext === ".prj" || ext === ".dbf") ? "bad" : "warn", `الملف ⁦${shpName}${ext}⁩ غير موجود${ext === ".dbf" ? "، وهو جدول الصفات اللي ArcGIS بيحتاجه علشان يفتح الطبقة" : ""}.`);
   if (present.includes(base + ".cpg")) add("ok", "يوجد ملف .cpg لتحديد ترميز الحروف.");
 
   // ترميز الحروف: القيم اللي مش هتعدّي للـ ArcGIS
@@ -1154,6 +1162,8 @@ const add = (level, text) => issues.push({ level, text });
 
   // الهندسة
   if (shp){
+    shp.features.forEach((f,i)=>{if(f.bboxOutside){const b=f.bboxOutside;add("bad",`مدى السجل ${fmt(i+1)} (Bounding Box) ما بيحتويش الرأس ${fmt(b.vertex)} عند X=${b.x} وY=${b.y}.`);}});
+    for(const risk of unsafeGeometry(shp)) add("bad",risk.message);
     const zero = shp.features.reduce((s, f) => s + f.zeroSegments, 0);
     const dup  = shp.features.reduce((s, f) => s + f.dupVertices, 0);
     const open = shp.features.filter(f => f.closed === false).length;
@@ -1163,7 +1173,7 @@ const add = (level, text) => issues.push({ level, text });
     if (!zero && !dup && !open) add("ok", "لا مقاطع بطول صفر، ولا رؤوس مكررة، ولا مضلعات غير مغلقة.");
     progStep("فحص الأشكال");
     for (const g of await analyzeGeometry(shp, (i, n) => progCount(`الأشكال: \u2066${fmt(i)} / ${fmt(n)}\u2069`))) add(g.level, g.text);
-    add("na", "الفاحص بيبلغ عن التراكب والأشكال الرفيعة، لكنه ما بيفحصش الفراغات بين المضلعات المتجاورة.");
+    add("na", "الفاحص ما بيفحصش الفراغات بين المضلعات المتجاورة. بيفحص التراكب والأشكال الرفيعة.");
   }
 
   const counts2 = {};
@@ -1201,8 +1211,14 @@ const add = (level, text) => issues.push({ level, text });
   };
   const sameLevel = issues.filter(i => i.level === worst);
   const whyLine = (worst === "ok" || !sameLevel.length) ? ""
-    : `<span class="v-why">${reportText(shortWhy(sameLevel[0].text)||sameLevel[0].text)}${sameLevel.length > 1 ? ` و${fmt(sameLevel.length - 1)} غيرها` : ""}</span>`;
+    : `<span class="v-why">${reportText(shortWhy(sameLevel[0].text)||sameLevel[0].text)}${sameLevel.length > 1 ? ". باقي التفاصيل في قسم النتائج." : ""}</span>`;
 
+  const issueRows = list => list.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${reportText(i.text)}${(()=>{const r=REM(i.text,i.level);return r?`<span class="skip-n">ليه: ${reportText(r[0])}</span><span class="skip-n">الحل: ${reportText(r[1])}</span>`:"";})()}</li>`).join("");
+  if(state.compact){
+    const findings=issues.filter(i=>i.level==="bad"||i.level==="warn");
+    if(findings.length) rep.innerHTML=`<ul class="issues">${issueRows(findings)}</ul>`;
+    return {worst, findings:findings.length};
+  }
   const empty = dbf ? emptyCounts(dbf.rows, dbf.fields) : {};
   const show = (f, v, row) => {
     if (row && row._raw && row._raw[f.name]){
@@ -1283,7 +1299,7 @@ const add = (level, text) => issues.push({ level, text });
   <section class="card">
     <h2>النتائج</h2>
     <ul class="issues">
-      ${issues.map(i => `<li class="${i.level}"><span class="pill ${i.level}">${i.level === "bad" ? "خطأ" : i.level === "warn" ? "تنبيه" : i.level === "na" ? "مش متاح" : "سليم"}</span> ${reportText(i.text)}${(()=>{const r=REM(i.text, i.level);return r?`<span class="skip-n">ليه: ${reportText(r[0])}</span><span class="skip-n">الحل: ${reportText(r[1])}</span>`:""})()}</li>`).join("")}
+      ${issueRows(issues)}
     </ul>
   </section>`;
   const canvas = rep.querySelector(".preview");
@@ -1408,10 +1424,33 @@ function makeZip(entries){
 
 /* بند التصليح: كل تغيير بيتسجل برقم السجل وباللي اتغيّر بالظبط */
 /* Preserve untouched feature records byte for byte. Only patch bodies in the plan and update index offsets. */
+function unsafeGeometry(shp){
+  if(shp.shapeType!==5) return [];
+  const risks=[];
+  shp.features.forEach((f,i)=>{
+    const rings=f.rings||[];
+    rings.forEach((r,k)=>{
+      if(r.length<3)return;
+      const a=r.at(-1), b=r[0];
+      if(a[0]===b[0]&&a[1]===b[1])return;
+      if(rings.some((q,qi)=>{
+        const from=qi===k?1:0,to=qi===k?q.length-2:q.length-1;
+        for(let j=from;j<to;j++){
+          if(properCross(a,b,q[j],q[j+1]))return true;
+          if(onSegment(q[j],a,b) || onSegment(q[j+1],a,b))return true;
+        }
+        return false;
+      }))risks.push({rec:i+1, message:`الحلقة ${fmt(k+1)} في السجل ${fmt(i+1)} لو اتقفلت تلقائيًا، الضلع الجديد هيتقاطع مع حد موجود. السجل ده محتاج مراجعة قبل التصليح.`});
+    });
+  });
+  return risks;
+}
 function planFixes(shp){
   const type=shp.shapeType, out=[];
   if(type!==3 && type!==5) return out;
+  const blocked=new Set(unsafeGeometry(shp).map(p=>p.rec));
   shp.features.forEach((f,idx)=>{
+    if(blocked.has(idx+1)||f.bboxOutside) return;
     if(f.shapeType!==type || !f.rings?.length || f.rings.some(r=>r.some(p=>p.some(v=>!Number.isFinite(v))))) return;
     const ch=[], poly=type===5, roles=poly?ringRoles(f.rings):[];
     const rings=f.rings.map((r,ri)=>{
@@ -1422,7 +1461,7 @@ function planFixes(shp){
       const distinct = new Set(q.map(p=>`${p[0]},${p[1]}`)).size;
       if(distinct < (poly?3:2)) return r;
       if(r.length!==q.length) note(`حذف رؤوس مكررة متتالية (العدد: ${fmt(r.length-q.length)})`);
-      if(poly && (q[0][0]!==q.at(-1)[0] || q[0][1]!==q.at(-1)[1])){q.push(q[0]);note("قفل الحلقة بإضافة أول نقطة في الآخر");}
+      if(poly && (q[0][0]!==q.at(-1)[0] || q[0][1]!==q.at(-1)[1])){q.push(q[0]);note("قفل الحلقة بإضافة أول نقطة في الآخر. ده بيضيف ضلع للحدود، فراجع الشكل بعد التصليح.");}
       if(poly){
         const a=ringArea(q);
         if((roles[ri]==="outer" && a>0) || (roles[ri]==="hole" && a<0)){
@@ -1484,7 +1523,7 @@ function fixCardHTML(plan){
   const rows = plan.map(p => `<li>السجل ${fmt(p.rec)}: ${p.changes.map(esc).join("، ")}</li>`).join("");
   return `<section class="card" id="fixCard">
   <h2>تصليح الأخطاء اللي تتصلح</h2>
-  <p class="lead">${qty(plan.length,"record")} فيها تغييرات الأداة تقدر تصلّحها من غير ما تغيّر أي بيانات: قفل الحلقات، اتجاه الحلقة، النقط المكرّرة، المقاطع بطول صفر. الجدول وملفات ⁦.prj⁩ و⁦.cpg⁩ بتفضل زي ما هي بالبايت.</p>
+  <p class="lead">راجع التغييرات قبل التصليح. قفل الحلقة بيضيف ضلع جديد وممكن يغيّر حدود الشكل. عدد السجلات وترتيبها وقيم جدول الصفات هتفضل زي ما هي.</p>
   <ul class="fixlist">${rows}</ul>
   <div class="row"><button id="fixBtn" class="primary">صلّح ونزّل الحزمة</button></div>
   <p class="prog-step" id="fixMsg"></p>
@@ -1565,28 +1604,30 @@ async function handleZip(buffer, name){
   const rep = document.getElementById("report");
   lastState = null;
   if (keys.length > 1){
-    const wrap = document.createElement("div"); let errors=0, warnings=0;
-    for (let i=0;i<keys.length;i++){
+    const wrap=document.createElement("div"), inventory=[];let errors=0,warnings=0;
+    for(let i=0;i<keys.length;i++){
       checkCancel();
-      const heading = document.createElement("h2"); heading.textContent = `الطبقة ${fmt(i+1)}: ${keys[i]}`;
-      const block = document.createElement("article"); block.className = "layer-result";
-      wrap.append(heading,block);
-      try {
-        const layer = await readLayer(files, keys[i]);
-        const status = await renderReport({...layer, zipName:name, files, target:block});
-        if(status.worst === "bad") errors++; else if(status.worst === "warn") warnings++;
-      } catch(e){
-        if(e.message === "CANCELLED") throw e;
-        errors++; const msg=document.createElement("p"); msg.className="verdict bad"; msg.textContent=e.message; block.append(msg);
+      const block=document.createElement("article");block.className="layer-result";
+      const heading=document.createElement("h3");heading.textContent=`الطبقة ${fmt(i+1)}: ${keys[i]}`;
+      try{
+        const layer=await readLayer(files,keys[i]);
+        const status=await renderReport({...layer,zipName:name,files,target:block,compact:true});
+        if(status.worst==="bad")errors++;else if(status.worst==="warn")warnings++;
+        inventory.push({key:keys[i],type:layer.shp.shapeTypeName,rec:fmt(layer.shp.features.length),crs:layer.prj?.valid?layer.prj.name:"غير معرّف",status:status.worst});
+        if(status.findings){block.prepend(heading);wrap.append(block);}
+      }catch(e){
+        if(e.message==="CANCELLED")throw e;
+        errors++;inventory.push({key:keys[i],type:"—",rec:"—",crs:"—",status:"bad"});
+        const msg=document.createElement("p");msg.className="verdict bad";msg.textContent=e.message;block.append(heading,msg);wrap.append(block);
       }
     }
-    const summary = document.createElement("p"); summary.className = "verdict " + (errors ? "bad" : warnings ? "warn" : "ok");
-    summary.textContent = `عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.`;
-    const fixNote = document.createElement("p"); fixNote.className="hint noprint"; fixNote.textContent="للتصليح، ارفع الطبقة لوحدها في ZIP مستقل.";
-    rep.replaceChildren(summary,fixNote,wrap);
+    const top=document.createElement("section");top.className="card";
+    top.innerHTML=`<h2>ملخص طبقات الحزمة <bdi>${esc(name)}</bdi></h2><p class="verdict ${errors?"bad":warnings?"warn":"ok"}">عدد الطبقات المفحوصة: ${fmt(keys.length)}. طبقات فيها أخطاء: ${fmt(errors)}. طبقات فيها تنبيهات: ${fmt(warnings)}.</p><table><thead><tr><th>الطبقة</th><th>الهندسة</th><th>عدد الأشكال</th><th>الإسقاط</th><th>النتيجة</th></tr></thead><tbody>${inventory.map(x=>`<tr><td><bdi>${esc(x.key)}</bdi></td><td>${esc(x.type)}</td><td>${x.rec}</td><td><bdi>${esc(x.crs)}</bdi></td><td><span class="pill ${x.status}">${x.status==="bad"?"خطأ":x.status==="warn"?"تنبيه":"سليم"}</span></td></tr>`).join("")}</tbody></table>`;
+    const fixNote=document.createElement("p");fixNote.className="hint noprint";fixNote.textContent="للتصليح، ارفع الطبقة لوحدها في ZIP مستقل.";
+    rep.replaceChildren(top,wrap,fixNote);
     addPrintBar(rep);
-    document.getElementById("printBtn").disabled = false;
-    document.getElementById("resetBtn").disabled = false;
+    document.getElementById("printBtn").disabled=false;
+    document.getElementById("resetBtn").disabled=false;
     return;
   }
   const layer = await readLayer(files,keys[0]);
@@ -1658,4 +1699,4 @@ function wire(){
 wire();
 </script>
 </body>
-  </html>
+        </html>

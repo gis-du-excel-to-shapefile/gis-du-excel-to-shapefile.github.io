@@ -107,7 +107,7 @@
   .card{overflow-x:auto}
   .tbl-scroll{overflow-x:auto;max-width:100%}
   .spec-table td{white-space:normal;overflow-wrap:anywhere}
-  #resetBtn{display:none}
+  #resetBtn{display:inline-block}
   #printBtn{display:none}
   .spec-table{width:100%;border-collapse:collapse;margin-top:26px;font-size:12.5px;table-layout:auto}
   .spec-table th,.spec-table td{border-top:1px solid var(--line-soft);padding:8px 10px;text-align:right;vertical-align:top}
@@ -597,7 +597,7 @@ function detectEncoding(buffer){
   const u8 = new Uint8Array(buffer);
   if (u8.length > 2 && u8[0]===0xEF && u8[1]===0xBB && u8[2]===0xBF) return "UTF-8 (BOM)";
   try { new TextDecoder("utf-8", {fatal:true}).decode(u8); return "UTF-8"; }
-  catch(e){ return "مش ⁨UTF-8⁩ (اتقرأ كـ ⁨UTF-8⁩)"; }
+  catch(e){ return "مش ⁦UTF-8⁩ (اتقرأ كـ ⁦UTF-8⁩)"; }
 }
 
 /* ============ قراءة XLSX ============ */
@@ -1765,7 +1765,7 @@ function renderFeatures(){
 }
 
 function exportGeom(){
-  const base = (state.fileName||"shapes").replace(/\.[^.]+$/,"").replace(/[^\x20-\x7E]/g,"_") || "shapes";
+  const base = (state.fileName||"shapes").replace(/\.[^.]+$/,"").replace(/[\\\/:*?"<>|]/g,"-") || "shapes";
   const { records } = featureRecords();
   const shapeType = state.geom === "poly" ? 5 : 3;
   const { shp, shx } = buildShpGeom(records, shapeType);
@@ -1787,7 +1787,7 @@ function exportGeom(){
 }
 
 function exportShp(){
-  const base = (state.fileName||"points").replace(/\.[^.]+$/,"").replace(/[^\x20-\x7E]/g,"_") || "points";
+  const base = (state.fileName||"points").replace(/\.[^.]+$/,"").replace(/[\\\/:*?"<>|]/g,"-") || "points";
   const rows = state.points.map(p => {
     const o = {};
     for (const f of state.fields) o[f.name] = p.row[f.col];
@@ -1822,7 +1822,7 @@ async function handleFile(file){
   let sheets = [], meta = { encoding: "—", delimiter: "—", sheet: "—" };
   if (/\.xlsx$/i.test(file.name)){
     sheets = await parseXlsxStream(buf, n => progCount(ar(n) + " صف"));
-    meta.encoding = "⁨UTF-8⁩ داخل ⁨XML⁩";
+    meta.encoding = "⁦UTF-8⁩ داخل ⁦XML⁩";
     meta.sheet = sheets.map(s => s.name).join(" · ");
     logLine("فك ضغط المصنف: " + sheets.length + " ورقة");
   } else {
@@ -1997,14 +1997,14 @@ function wire(){
       setStatus(f && f.name ? f.name : "—", 0, "خطأ");
     }
   };
-  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("click", () => { input.value = ""; input.click(); });
   const sampleBtn = document.getElementById("sampleBtn");
   if (sampleBtn) sampleBtn.addEventListener("click", e => {
     e.stopPropagation();
     load(new File([SAMPLE_CSV], "عينة-المنشأة.csv", { type: "text/csv" }));
   });
   drop.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" ") input.click(); });
-  input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
+  input.addEventListener("change", () => { if (input.files[0]){ const f = input.files[0]; input.value = ""; load(f); } });
   const repEl = document.getElementById("result");
   if (repEl) repEl.addEventListener("click", e => {
     const gb = e.target && e.target.closest ? e.target.closest("button[data-geom]") : null;
@@ -2041,4 +2041,4 @@ function wire(){
 wire();
 </script>
 </body>
-                   </html>
+            </html>

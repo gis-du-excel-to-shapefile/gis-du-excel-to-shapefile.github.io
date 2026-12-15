@@ -867,6 +867,16 @@ function coastalCountry(x,y){
   return country;
 }
 const coastSegments=arabCoast.flatMap(r=>r.slice(1).map((b,i)=>[r[i],b]));
+const egyptSegments=(arabRings.find(r=>r[0]==="مصر")||[,""] )[1].flatMap(r=>r.slice(1).map((b,i)=>[r[i],b]));
+function egyptDepth(x,y){
+  const c=Math.cos(y*Math.PI/180);let best=Infinity;
+  for(const [a,b] of egyptSegments){
+    const X=(a[0]-x)*c,Y=a[1]-y,dx=(b[0]-a[0])*c,dy=b[1]-a[1],l=dx*dx+dy*dy;
+    const t=l?Math.max(0,Math.min(1,-(X*dx+Y*dy)/l)):0;
+    best=Math.min(best,(X+t*dx)**2+(Y+t*dy)**2);
+  }
+  return Math.sqrt(best)*111.2;
+}
 function coastDistance(x,y,cap=Infinity){
   const c=Math.cos(y*Math.PI/180);let best=(cap/111.2)**2;
   for(const [a,b] of coastSegments){
@@ -883,8 +893,8 @@ function placement(x,y,zone,coastal=false){
   const p=utmToLatLon(x,y,zone,false);
   if(Math.abs(p.lon-centralMeridian(zone))>3.025) return {...p,country:""};
   const land=arabCountry(p.lon,p.lat);
-  const near=!land&&coastal&&coastDistance(p.lon,p.lat,50)<49.999;
-  return {...p,country:land||(near?coastalCountry(p.lon,p.lat):""),coastal:!land};
+  const inBand=Math.abs(p.lon-centralMeridian(zone))<=3.025, near=inBand&&!land&&coastal&&coastDistance(p.lon,p.lat,50)<49.999;
+  return {...p,band:inBand,country:land||(near?coastalCountry(p.lon,p.lat):""),coastal:!land};
 }
 function pickZone(rows,e,n){
   const v=[], stride=Math.max(1,Math.ceil(rows.length/160));
@@ -892,9 +902,11 @@ function pickZone(rows,e,n){
   if(!v.length){const row=rows.find(r=>utmPair(coordNumber(r[e]),coordNumber(r[n])));if(row)v.push([coordNumber(row[e]),coordNumber(row[n])]);}
   if(!v.length) return [];
   return ZONES.map(z=>{
-    let hits=0, land=0, first=null, coastMin=Infinity, coastMax=0;const countries=new Map();
-    for(const [x,y] of v){const p=placement(x,y,z,true);if(!p.country)continue;first ||= p;hits++;if(!p.coastal)land++;const dist=coastDistance(p.lon,p.lat);coastMin=Math.min(coastMin,dist);coastMax=Math.max(coastMax,dist);countries.set(p.country,(countries.get(p.country)||0)+1);}
-    return {z,hits,land,coastMin,coastMax,total:v.length,first,country:[...countries].sort((a,b)=>b[1]-a[1])[0]?.[0]||""};
+    let hits=0, land=0, egypt=0, first=null, coastMin=Infinity, coastMax=0;const countries=new Map();
+    for(const [x,y] of v){const p=placement(x,y,z,true);if(!p.country)continue;first ||= p;hits++;if(!p.coastal)land++;if(p.country==="مصر")egypt++;const dist=coastDistance(p.lon,p.lat);coastMin=Math.min(coastMin,dist);coastMax=Math.max(coastMax,dist);countries.set(p.country,(countries.get(p.country)||0)+1);}
+    let depth=0;
+    if(egypt===v.length) for(const [x,y] of v){const p=placement(x,y,z,true);depth+=egyptDepth(p.lon,p.lat);}
+    return {z,hits,land,egypt,depth:egypt===v.length?depth/v.length:0,coastMin,coastMax,total:v.length,first,country:[...countries].sort((a,b)=>b[1]-a[1])[0]?.[0]||""};
   }).filter(d=>d.hits).sort((a,b)=>a.z-b.z);
 }
 function detectAll(headers, rows){
@@ -947,7 +959,8 @@ function assessCoord(a,b,mode,zone){
     if(!utmPair(a,b)) return {reason:"قيم خارج مدى أي نطاق مدعوم",title:"قيم خارج مدى أي نطاق مدعوم",why:"الرقم مش واقع في مدى أي نطاق UTM مدعوم للمنطقة، والملف مش بيعلن نطاق.",how:"صحح الرقم في الإكسل، أو تأكد إن العمودين شرق وشمال مش متبدلين."};
     if(!zone) return {reason:"الأرقام شكلها UTM بالمتر، لكن مفيش نطاق شمالي مدعوم بيحطها جوه المنطقة."};
     const p=placement(a,b,zone,true);
-    return p.country ? p : {reason:"الموقع خارج المنطقة المدعومة على النطاق ده."};
+    if(!p.band) return {reason:`الصف ده بره نطاق UTM ${zone}N: خط الطول ${Math.abs(p.lon).toFixed(2)}° بره ${centralMeridian(zone)-3}–${centralMeridian(zone)+3}°. غالبًا متسجل على نطاق تاني.`};
+    return p.country ? p : {reason:"الموقع داخل مدى النطاق، لكنه بره المنطقة المدعومة (مصر والعالم العربي)."};
   }
   if(mode==="latlon"){
     if(utmPair(a,b))return {reason:"الصف مكتوب بالمتر، وباقي الإحداثيات المختارة بالدرجات. افصله في ملف تاني."};
@@ -1512,6 +1525,7 @@ function sourceNotes(){
   if(state.mixed) notes.push("الملف فيه صفوف بالمتر وصفوف بالدرجات. الناتج بنظام واحد بس؛ راجع الصفوف المستبعدة وحوّلها في ملف منفصل.");
   if(state.headingMismatch) notes.push(state.srcMode==="utm"?"أسماء العمودين بتوحي بدرجات، لكن الأرقام بالمتر فاتفحصت على إنها UTM.":"العناوين مكتوبة Easting وNorthing، لكن القيم درجات. اتقرت كخط طول وخط عرض بالترتيب ده.");
   if(state.candidates.find(d=>d.z===state.zone)?.coastal || state.candidates.find(d=>d.z===state.zone)?.land < state.candidates.find(d=>d.z===state.zone)?.hits) notes.push("فيه نقاط جنب الحدود أو الساحل على النطاق ده. راجع مكانها على طبقة مرجعية قبل استخدام الناتج.");
+  if(state.egyptChosen && state.zone) notes.push(`النطاق اتحدد UTM ${state.zone}N لأن كل النقاط جوه مصر على النطاق ده، وهو أعمق احتمال جوه مصر. راجع خط الطول المركزي قبل التنزيل.`);
   if(state.filenameMismatch) notes.push("اسم الملف بيوحي بالدرجات، لكن قيم الإحداثيات بالمتر. اسم الملف مش تعريف إسقاط.");
   return notes.map(t=>`<p class="hint">${esc(t)}</p>`).join("");
 }
@@ -1522,6 +1536,8 @@ function wireZoneSwap(){
 const zoneRow=d=>`<li><button class="zoneBtn" data-z="${d.z}"><bdi dir="ltr">UTM ${d.z}N</bdi></button> <span>${esc(d.country)} تقريبًا · على اليابسة: ${ar(d.land)} · خارج اليابسة قرب الساحل: ${ar(d.hits-d.land)} · من أقرب ساحل: <bdi dir="ltr">${Math.round(d.coastMin)}${Math.round(d.coastMin)!==Math.round(d.coastMax)?`–${Math.round(d.coastMax)}`:""} km</bdi></span></li>`;
 function zoneConclusion(options){
   if(!options.length) return "مفيش نطاق مدعوم للأرقام دي.";
+  if(state.egyptOptions && state.egyptOptions.length>1 && options===state.ask)
+    return `النطاقات اللي بتحط كل النقاط جوه مصر: ${state.egyptOptions.map(d=>`UTM ${d.z}N`).join(" و")}. الأرقام لوحدها مش بتفرّق بينهم. لو البيانات من شرق خط طول 30° (الدلتا والقاهرة) فغالبًا 36N، ولو من غربها فغالبًا 35N. خد النطاق من ملف المصدر بتاعك.`;
   const best=Math.max(...options.map(d=>d.land));
   const leaders=options.filter(d=>d.land===best);
   const head=leaders.length===1 && best>0
@@ -1535,7 +1551,8 @@ function renderZoneAsk(){
     <p class="lead">شرق وشمال بالمتر. موقع النقاط والمسافات تقديرية من عيّنة، مش حدود رسمية.</p>
     ${sourceNotes()}${state.zoneHintConflict?'<p class="hint">النطاق في اسم الملف مش مطابق للمواقع المحتملة. راجع تعريف المصدر قبل التنزيل.</p>':""}
     <p class="lead">${zoneConclusion(options)}</p>
-    <ul class="zone-options">${options.map(zoneRow).join("")}</ul></section>`;
+    <ul class="zone-options">${options.map(zoneRow).join("")}</ul>
+    ${(state.otherOptions&&state.otherOptions.length)?`<details><summary>نطاقات بره مصر: ${ar(state.otherOptions.length)}</summary><ul class="zone-options">${state.otherOptions.map(zoneRow).join("")}</ul></details>`:""}</section>`;
   rep.querySelectorAll("[data-z]").forEach(b=>b.onclick=async()=>{
     const z=Number(b.dataset.z);if(!state.candidates.some(p=>p.z===z))return;
     zonePicked=z;if(state.previousZone===z)state.previousZone=null;
@@ -2056,7 +2073,7 @@ function coordsPlausible(det, body){
 function sheetInfo(sh, idx){
   const h = findHeaderRow(sh.rows);
   const start = h < 0 ? -h - 1 : h + 1;
-  const body = sh.rows.slice(start);
+  const body = sh.rows.slice(start).filter(r => r && r.some(v => String(v ?? "").trim() !== ""));
   const width = Math.max(sh.rows[h]?.length || 0, body.reduce((n,row)=>Math.max(n,row.length),0));
   const headers = Array.from({length:width}, (_,i) => String(sh.rows[h]?.[i] ?? "").trim() || `عمود ${i+1}`);
   return { idx, name: sh.name, start, headers, body, det: detectAll(headers, body) };
@@ -2100,10 +2117,14 @@ async function useSheets(meta){
     const hinted=hint?Number(hint[1]):null;
     state.zoneHintConflict=!!hinted && !state.candidates.some(d=>d.z===hinted);
     if(det.mode==="utm" && state.candidates.length){
+      const insideEgypt=state.candidates.filter(d=>d.egypt===d.total).sort((a,b)=>a.z-b.z);
+      state.egyptChosen=insideEgypt.length===1;
+      state.egyptOptions=insideEgypt;
+      state.otherOptions=state.candidates.filter(d=>d.egypt!==d.total);
       if(state.candidates.some(d=>d.z===zonePicked)) state.zone=zonePicked;
-      else if(state.candidates.length===1 && !state.zoneHintConflict && state.candidates[0].land===state.candidates[0].hits) state.zone=state.candidates[0].z;
+      else if(insideEgypt.length===1 && !state.zoneHintConflict) state.zone=insideEgypt[0].z;
       else{
-        state.ask=state.candidates;state.mode="askzone";render();return;
+        state.ask=insideEgypt.length?insideEgypt:state.candidates;state.mode="askzone";render();return;
       }
     }
     const gCol=state.zone||det.mode==="latlon" ? findGroupCol(headers,body,det.mode==="utm"?det.east:det.lon,det.mode==="utm"?det.north:det.lat) : -1;
@@ -2220,4 +2241,4 @@ function wire(){
 wire();
 </script>
 </body>
-                                                           </html>
+    </html>

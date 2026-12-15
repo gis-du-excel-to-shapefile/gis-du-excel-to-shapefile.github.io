@@ -403,7 +403,9 @@ async function inflateRaw(bytes){
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-async function unzip(buffer){
+/* ============ قراءة xlsx: بنفك ضغط الورقة وبنقرا الصفوف وهي بتوصل ============ */
+/* فهرس الـZIP: بنجيب مكان كل ملف مضغوط من غير ما نفك ضغطه */
+function zipEntries(buffer){
   const u8 = new Uint8Array(buffer), dv = new DataView(buffer);
   let eocd = -1;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--)
@@ -411,7 +413,7 @@ async function unzip(buffer){
   if (eocd < 0) throw new Error("الملف مش ZIP صالح.");
   const count = dv.getUint16(eocd+10,true);
   let off = dv.getUint32(eocd+16,true);
-  const out = {}, dec = new TextDecoder("utf-8");
+  const dec = new TextDecoder("utf-8"), out = [];
   for (let k=0;k<count;k++){
     if (dv.getUint32(off,true) !== 0x02014b50) break;
     const method = dv.getUint16(off+10,true), csize = dv.getUint32(off+20,true);
@@ -420,10 +422,148 @@ async function unzip(buffer){
     const name = dec.decode(u8.subarray(off+46, off+46+nlen));
     const lnlen = dv.getUint16(lho+26,true), lelen = dv.getUint16(lho+28,true);
     const start = lho+30+lnlen+lelen;
-    const data = u8.subarray(start, start+csize);
-    out[name] = method === 0 ? data.slice() : await inflateRaw(data);
+    out.push({ name, method, data: u8.subarray(start, start+csize) });
     off += 46+nlen+elen+clen;
   }
+  return out;
+}
+
+function xmlUnescape(s){
+  return s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (m, e) => {
+    if (e === "amp") return "&";
+    if (e === "lt") return "<";
+    if (e === "gt") return ">";
+    if (e === "quot") return '"';
+    if (e === "apos") return "'";
+    if (e[0] === "#") return String.fromCodePoint(e[1] === "x" ? parseInt(e.slice(2),16) : parseInt(e.slice(1),10));
+    return m;
+  });
+}
+function stripXml(s){ return xmlUnescape(s.replace(/<[^>]*>/g, "")); }
+
+/* صف واحد من XML الورقة، من غير ما نبني DOM */
+function parseRowXml(chunk, shared){
+  const rm = chunk.match(/<row[^>]*?\br="(\d+)"/);
+  const rowNum = rm ? parseInt(rm[1],10) : 0;
+  const cells = [];
+  const cre = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  let m;
+  while ((m = cre.exec(chunk))){
+    const attrs = m[1] || "", inner = m[2] || "";
+    let idx = cells.length;
+    const ref = attrs.match(/\br="([A-Z]+)\d+"/);
+    if (ref){ idx = 0; for (const ch of ref[1]) idx = idx*26 + (ch.charCodeAt(0)-64); idx -= 1; }
+    const t = (attrs.match(/\bt="([^"]+)"/) || [])[1];
+    let val = "";
+    if (t === "s"){
+      const v = inner.match(/<v>([\s\S]*?)<\/v>/);
+      val = v ? (shared[parseInt(v[1],10)] ?? "") : "";
+    } else if (t === "inlineStr"){
+      val = stripXml(inner);
+    } else {
+      const v = inner.match(/<v>([\s\S]*?)<\/v>/);
+      val = v ? xmlUnescape(v[1]) : "";
+      if (val && /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(val)) val = String(Number(val));
+    }
+    cells[idx] = val;
+  }
+  return { rowNum, cells };
+}
+
+/* الورقة كلها: بنقرا الشانك اللي وصل، وبنقطّع عنده كل </row>، فمفيش نص كامل في الذاكرة */
+async function streamSheet(entry, shared, onRows){
+  let reader;
+  if (entry.method === 0){
+    reader = new Blob([entry.data]).stream().getReader();
+  } else {
+    if (typeof DecompressionStream === "undefined")
+      throw new Error("المتصفح ده مش بيفك الضغط بنفسه. استخدم Chrome أو Edge أو Firefox حديثًا.");
+    reader = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  }
+  const dec = new TextDecoder("utf-8");
+  let buf = "", width = 0, maxIdx = 0, n = 0;
+  const slots = [];
+  const put = (rowNum, cells) => {
+    const clean = [];
+    for (let i=0;i<cells.length;i++) clean.push(cells[i] === undefined ? "" : cells[i]);
+    if (clean.length > width) width = clean.length;
+    const slot = rowNum > 0 ? rowNum - 1 : slots.length;
+    slots[slot] = clean;
+    if (slot + 1 > maxIdx) maxIdx = slot + 1;
+    n++;
+  };
+  for (;;){
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("</row>")) >= 0){
+      const chunk = buf.slice(0, i+6);
+      buf = buf.slice(i+6);
+      const st = chunk.indexOf("<row");
+      if (st < 0) continue;
+      const r = parseRowXml(chunk.slice(st), shared);
+      put(r.rowNum, r.cells);
+      if ((n & 2047) === 0){ if (onRows) onRows(n); checkCancel(); await tick(); }
+    }
+  }
+  buf += dec.decode();
+  const tail = buf.indexOf("<row");
+  if (tail >= 0){ const r = parseRowXml(buf.slice(tail), shared); put(r.rowNum, r.cells); }
+  if (onRows) onRows(n);
+  const rows = [];
+  for (let i=0;i<maxIdx;i++) rows.push(slots[i] || []);
+  for (const r of rows) while (r.length < width) r.push("");
+  return rows;
+}
+
+async function parseXlsxStream(buffer, onRows){
+  const entries = zipEntries(buffer);
+  const dec = new TextDecoder("utf-8");
+  const find = re => entries.find(e => re.test(e.name));
+  const textOf = async e => dec.decode(e.method === 0 ? e.data : await inflateRaw(e.data));
+  const shared = [];
+  const ss = find(/sharedStrings\.xml$/i);
+  if (ss){
+    const xml = await textOf(ss);
+    const re = /<si>([\s\S]*?)<\/si>/g;
+    let m;
+    while ((m = re.exec(xml))){
+      let str = "";
+      const tre = /<t[^>]*>([\s\S]*?)<\/t>/g;
+      let tm;
+      while ((tm = tre.exec(m[1]))) str += tm[1];
+      shared.push(xmlUnescape(str));
+    }
+  }
+  const sheetEntries = entries
+    .filter(e => /xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
+    .sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const wb = find(/xl\/workbook\.xml$/i), rel = find(/xl\/_rels\/workbook\.xml\.rels$/i);
+  let list = [];
+  if (wb && rel){
+    const wbXml = await textOf(wb), relXml = await textOf(rel);
+    const rels = {};
+    for (const m of relXml.matchAll(/<Relationship\b[^>]*>/g)){
+      const id = (m[0].match(/Id="([^"]+)"/) || [])[1];
+      const tgt = (m[0].match(/Target="([^"]+)"/) || [])[1];
+      if (id && tgt) rels[id] = tgt.replace(/^\//, "");
+    }
+    let k = 0;
+    for (const m of wbXml.matchAll(/<sheet\b[^>]*>/g)){
+      const nm = (m[0].match(/name="([^"]*)"/) || [])[1] || ("ورقة " + (k+1));
+      const rid = (m[0].match(/r:id="([^"]+)"/) || [])[1];
+      let path = rid && rels[rid] ? rels[rid].replace(/^\//, "") : null;
+      if (path && !/^xl\//.test(path)) path = "xl/" + path;
+      k++;
+      let e = path ? entries.find(x => x.name === path) : null;
+      if (!e) e = sheetEntries[k-1] || null;   /* لو المسار مختلف، خد الورقة بالترتيب */
+      if (e) list.push({ name: xmlUnescape(nm), entry: e });
+    }
+  }
+  if (!list.length) list = sheetEntries.map((e,i) => ({ name: "ورقة " + (i+1), entry: e }));
+  const out = [];
+  for (const sh of list) out.push({ name: sh.name, rows: await streamSheet(sh.entry, shared, onRows) });
   return out;
 }
 
@@ -461,7 +601,6 @@ function detectEncoding(buffer){
 }
 
 /* ============ قراءة XLSX ============ */
-function xmlText(node){ return node ? node.textContent : ""; }
 
 function parseXlsx(files){
   const dec = new TextDecoder("utf-8");
@@ -526,82 +665,6 @@ function parseXlsx(files){
 }
 
 /* كل الأوراق: كل صف زي ما هو (بما فيه صفوف العنوان والفراغ) */
-function rowsFromSheetXml(xml, shared){
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
-  const slots = [];
-  let width = 0, maxIdx = 0;
-  for (const rowEl of doc.getElementsByTagName("row")){
-    const rowNum = parseInt(rowEl.getAttribute("r") || "0", 10);
-    const cells = [];
-    for (const c of rowEl.getElementsByTagName("c")){
-      const ref = c.getAttribute("r") || "";
-      const colLetters = ref.replace(/[0-9]/g,"");
-      let idx = 0;
-      for (const ch of colLetters) idx = idx*26 + (ch.charCodeAt(0)-64);
-      idx -= 1;
-      const t = c.getAttribute("t");
-      let val = "";
-      if (t === "s"){
-        const v = c.getElementsByTagName("v")[0];
-        val = v ? (shared[parseInt(v.textContent,10)] ?? "") : "";
-      } else if (t === "inlineStr"){
-        val = xmlText(c.getElementsByTagName("is")[0]);
-      } else {
-        const v = c.getElementsByTagName("v")[0];
-        val = v ? v.textContent : "";
-        /* رقم مخزّن بدقة زيادة (زي 8.300000000000001) يترجع لأقصر شكل ليه */
-        if (val && /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(val)) val = String(Number(val));
-      }
-      cells[idx] = val;
-    }
-    const clean = [];
-    for (let i=0;i<cells.length;i++) clean.push(cells[i] === undefined ? "" : cells[i]);
-    if (clean.length > width) width = clean.length;
-    const slot = rowNum > 0 ? rowNum - 1 : slots.length;
-    slots[slot] = clean;
-    if (slot + 1 > maxIdx) maxIdx = slot + 1;
-  }
-  const rows = [];
-  for (let i = 0; i < maxIdx; i++) rows.push(slots[i] || []);
-  for (const r of rows) while (r.length < width) r.push("");
-  return rows;
-}
-
-function parseXlsxSheets(files){
-  const dec = new TextDecoder("utf-8");
-  const shared = [];
-  const ssKey = Object.keys(files).find(n => /sharedStrings\.xml$/i.test(n));
-  if (ssKey){
-    const doc = new DOMParser().parseFromString(dec.decode(files[ssKey]), "application/xml");
-    for (const si of doc.getElementsByTagName("si")){
-      let str = "";
-      for (const t of si.getElementsByTagName("t")) str += t.textContent;
-      shared.push(str);
-    }
-  }
-  const sheetKeys = Object.keys(files).filter(n => /xl\/worksheets\/sheet\d+\.xml$/i.test(n)).sort();
-  const wbKey = Object.keys(files).find(n => /xl\/workbook\.xml$/i.test(n));
-  const relKey = Object.keys(files).find(n => /xl\/_rels\/workbook\.xml\.rels$/i.test(n));
-  let list = [];
-  if (wbKey && relKey){
-    const wbDoc = new DOMParser().parseFromString(dec.decode(files[wbKey]), "application/xml");
-    const relDoc = new DOMParser().parseFromString(dec.decode(files[relKey]), "application/xml");
-    const rels = {};
-    for (const rel of relDoc.getElementsByTagName("Relationship"))
-      rels[rel.getAttribute("Id")] = String(rel.getAttribute("Target") || "").replace(/^\//, "");
-    let k = 0;
-    for (const sh of wbDoc.getElementsByTagName("sheet")){
-      const nm = sh.getAttribute("name") || ("ورقة " + (k+1));
-      const rid = sh.getAttribute("r:id");
-      let path = rels[rid] ? "xl/" + rels[rid] : null;
-      if (!path || !files[path]) path = sheetKeys[k] || null;
-      k++;
-      if (path && files[path]) list.push({ name: nm, path });
-    }
-  }
-  if (!list.length) list = sheetKeys.map((k,i) => ({ name: "ورقة " + (i+1), path: k }));
-  return list.map(s => ({ name: s.name, rows: rowsFromSheetXml(dec.decode(files[s.path]), shared) }));
-}
 
 /* ============ جداول DBF لملفات ملهاش إحداثيات ============ */
 function safeField(label, i, used){
@@ -1514,7 +1577,7 @@ async function handleFile(file){
   const buf = await file.arrayBuffer();
   let sheets = [], meta = { encoding: "—", delimiter: "—", sheet: "—" };
   if (/\.xlsx$/i.test(file.name)){
-    sheets = parseXlsxSheets(await unzip(buf));
+    sheets = await parseXlsxStream(buf, n => progCount(ar(n) + " صف"));
     meta.encoding = "⁨UTF-8⁩ داخل ⁨XML⁩";
     meta.sheet = sheets.map(s => s.name).join(" · ");
     logLine("فك ضغط المصنف: " + sheets.length + " ورقة");
@@ -1704,4 +1767,4 @@ function wire(){
 wire();
 </script>
 </body>
-      </html>
+  </html>

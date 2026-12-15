@@ -1661,7 +1661,7 @@ async function progReadSheets(){
   let total = 0;
   for (let i = 0; i < sheets.length; i++){
     total += sheets[i].rows.length;
-    progStep(sheets.length > 1 ? `بيقرا الورقة ${ar(i+1)} من ${ar(sheets.length)}` : "بيقرا صفوف الجدول");
+    progStep(sheets.length > 1 ? `بيقرا الورقة \u2066${ar(i+1)} / ${ar(sheets.length)}\u2069` : "بيقرا صفوف الجدول");
     progCount(ar(total) + " صف");
     await tick();
     checkCancel();
@@ -2078,7 +2078,7 @@ async function handleFile(file){
   if (!sheets.length) throw new Error("الملف مفيهوش صفوف.");
   state.sheets = sheets;
   const totalRows = sheets.reduce((n, sh) => n + (sh.rows ? sh.rows.length : 0), 0);
-  if (totalRows > 20000) progWarn(`الملف فيه ${qty(totalRows,"row")}، والتحويل ممكن ياخد وقت على جهاز بطيء. سيب الصفحة مفتوحة.`);
+  if (totalRows > 20000) progWarn(`الملف فيه ${qty(totalRows,"row")}. سيب الصفحة مفتوحة لحد ما التحويل يخلص.`);
   await useSheets(meta);
   document.getElementById("resetBtn").disabled = false;
 }
@@ -2301,4 +2301,4 @@ function wire(){
 wire();
 </script>
 </body>
-                      </html>
+      </html>
